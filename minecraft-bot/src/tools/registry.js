@@ -84,7 +84,7 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
       ensure(!disposed && ready && bot.entity && bot.isAlive !== false, 'BOT_NOT_READY', 'Bot 已离开游戏或死亡。');
     };
     const ctx = {
-      bot, movement, perception, username, signal: controller.signal, check,
+      bot, movement, perception, username, logger, signal: controller.signal, check,
       cleanup: (callback) => cleanups.push(callback),
       async step(operation) { check(); const value = await operation(); check(); return value; },
       pause(ms) {
@@ -167,14 +167,14 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
   }
   function guardMovement() {
     if (!movement) return;
-    for (const method of ['follow', 'goTo', 'setSprint', 'setSneak', 'jump']) {
+    for (const method of ['follow', 'goTo', 'setSprint', 'setSneak', 'jump', 'terrainMove', 'jumpPlace']) {
       if (typeof publicMovement[method] !== 'function') continue;
       const original = publicMovement[method].bind(publicMovement);
       publicMovement[method] = (...args) => {
         const control = ['setSprint', 'setSneak'].includes(method);
         if ((session.inspect() && (control || method === 'jump')) || active && !(control && active.compatibleControls && !session.inspect())) {
           const denied = { ok: false, status: 'busy', message: 'Bot 正在执行操作，请先停止。' };
-          return method === 'jump' ? Promise.resolve(denied) : denied;
+          return ['jump', 'terrainMove', 'jumpPlace'].includes(method) ? Promise.resolve(denied) : denied;
         }
         const result = original(...args);
         if (['follow', 'goTo'].includes(method) && result?.ok && access(args[0])) cancel(args[0]);
@@ -193,7 +193,7 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
   const originalStop = movement?.stop?.bind(movement);
   const internalMovement = movement ? Object.create(movement) : undefined;
   if (internalMovement && originalStop) internalMovement.stop = originalStop;
-  for (const method of ['follow', 'goTo', 'setSprint', 'setSneak', 'jump']) if (typeof movement?.[method] === 'function') internalMovement[method] = movement[method].bind(movement);
+  for (const method of ['follow', 'goTo', 'setSprint', 'setSneak', 'jump', 'terrainMove', 'jumpPlace']) if (typeof movement?.[method] === 'function') internalMovement[method] = movement[method].bind(movement);
   // 等待导航使用原控制器的事件存储，不能在 Object.create 的包装对象上创建第二套监听状态。
   for (const method of ['on', 'removeListener']) if (typeof movement?.[method] === 'function') internalMovement[method] = movement[method].bind(movement);
   movement = internalMovement;

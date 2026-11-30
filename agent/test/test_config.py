@@ -46,12 +46,23 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(settings.task_timeout, 120)
         self.assertEqual(load_settings({"AGENT_EXECUTION_MODE": "legacy"}).execution_mode, "legacy")
         for name, value in [("AGENT_EXECUTION_MODE", "other"), ("TASK_PLANNER_ENABLED", "maybe"),
-                            ("TASK_MAX_STEPS", "0"), ("TASK_MAX_TOOL_CALLS", "65"),
+                            ("TASK_MAX_STEPS", "0"), ("TASK_MAX_TOOL_CALLS", "193"),
                             ("TASK_TIMEOUT", "0"), ("TASK_MAX_CONSECUTIVE_ERRORS", "0"),
                             ("TASK_MAX_SAME_ERROR", "0"), ("TASK_MAX_REPLANS", "11"),
                             ("TASK_MAX_TEXT_ONLY", "0")]:
             with self.subTest(name=name), self.assertRaises(ValueError):
                 load_settings({name: value})
+
+    def test_task_call_budget_matches_execution_request_range(self):
+        from app.execution.models import ExecutionRequest
+        self.assertEqual(load_settings({}).task_max_tool_calls, 32)
+        for value in (64, 128, 192):
+            settings = load_settings({"TASK_MAX_TOOL_CALLS": str(value)})
+            request = ExecutionRequest(player="Steve", request_id="budget", max_tool_calls=settings.task_max_tool_calls)
+            self.assertEqual(request.max_tool_calls, value)
+        for value in ("0", "193", "1.5"):
+            with self.assertRaises(ValueError):
+                load_settings({"TASK_MAX_TOOL_CALLS": value})
 
     def test_memory_configuration_is_bounded(self):
         settings = load_settings({})

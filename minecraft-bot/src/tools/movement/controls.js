@@ -1,4 +1,5 @@
 const JUMP_TIMEOUT = 3000;
+const { createTerrainMotion } = require('./terrain');
 
 // 按键只由此控制层和 pathfinder 协作管理，不另建方向控制或寻路循环。
 function createMotionControls(bot, { isReady, fail, logger }) {
@@ -7,6 +8,7 @@ function createMotionControls(bot, { isReady, fail, logger }) {
   let jump = null;
   let pulse = false;
   let disposed = false;
+  const terrain = createTerrainMotion(bot);
   const state = () => ({ sprint, sneak, jumping: jump !== null, allowSprinting: !sneak && sprint !== false });
   function configure() {
     const movements = bot.pathfinder?.movements;
@@ -36,6 +38,7 @@ function createMotionControls(bot, { isReady, fail, logger }) {
     current.resolve({ ok, status, message, username: current.username, taskId: null });
   }
   function reset(preserveModes = false) {
+    terrain.cancel();
     settle(false, 'cancelled', '跳跃已取消。');
     try { releasePulse(); }
     finally {
@@ -65,6 +68,7 @@ function createMotionControls(bot, { isReady, fail, logger }) {
     if (!state().allowSprinting && bot.getControlState('sprint')) bot.setControlState('sprint', false);
   }
   function startJump(username, signal) {
+    if (terrain.busy()) return Promise.resolve({ ok: false, status: 'busy', message: '正在执行逐格动作。', username });
     if (jump) return Promise.resolve({ ok: false, status: 'busy', message: '正在执行一次跳跃。', username });
     if (signal?.aborted) return Promise.resolve({ ok: false, status: 'cancelled', message: '跳跃已取消。', username });
     if (bot.entity?.onGround !== true || bot.entity.isInWater || bot.entity.isInLava) {
@@ -86,6 +90,7 @@ function createMotionControls(bot, { isReady, fail, logger }) {
   function afterTick() {
     if (disposed || !isReady()) return;
     try {
+      if (terrain.busy()) { terrain.tick(); return; }
       applyModes();
       const current = jump;
       if (!current) return;
@@ -106,11 +111,12 @@ function createMotionControls(bot, { isReady, fail, logger }) {
   bot.prependListener('physicsTick', beforeTick);
   bot.on('physicsTick', afterTick);
   function dispose() {
+    terrain.cancel();
     disposed = true;
     bot.removeListener('physicsTick', beforeTick);
     bot.removeListener('physicsTick', afterTick);
   }
-  return { state, configure, applyModes, setMode, startJump, reset, dispose };
+  return { state, configure, applyModes, setMode, startJump, reset, dispose, terrain };
 }
 
 module.exports = { createMotionControls, JUMP_TIMEOUT };

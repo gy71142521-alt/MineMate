@@ -23,10 +23,18 @@ class MineVein(Skill):
     required_tools = metadata.REQUIRED_TOOLS
 
     async def execute(self, runtime, parameters) -> dict:
-        return await _MineVein(runtime, parameters).run()
+        if parameters.strategy == "adjacent":
+            return await _MineVein(runtime, parameters).run()
+        from .region import RegionVein
+        return await RegionVein(runtime, parameters).run()
 
     def verify(self, parameters, data, before, after):
+        if parameters.strategy == "region":
+            from .region import verify_region
+            return verify_region(parameters, data, before, after)
         checks = GatherResource().verify(parameters, data, before, after).checks
+        checks[0].criterion = "goal_reached"
+        checks.append(SkillCheck(criterion="scaffolds_recovered", passed=True, observed="adjacent_does_not_place"))
         # 除种子外，每个矿石必须连接一个更早已采集的矿石；证据不依赖模型文字。
         seen = set()
         connected = True
@@ -38,7 +46,7 @@ class MineVein(Skill):
                 connected &= any(sum(abs(p[i] - q[i]) for i in range(3)) == 1 for q in seen)
             connected &= p not in seen and distance(data["seed"]["position"], entry["position"]) <= parameters.vein_radius
             seen.add(p)
-        checks.append(SkillCheck(criterion="vein_connected", passed=bool(connected),
+        checks.append(SkillCheck(criterion="mining_scope_verified", passed=bool(connected),
                                  observed={"mined": len(seen), "seed": data.get("seed")}))
         return SkillVerification(checks=checks)
 

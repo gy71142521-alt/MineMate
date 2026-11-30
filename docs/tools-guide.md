@@ -1,6 +1,6 @@
 # MineMate 现有游戏工具使用指南
 
-本文依据当前 `minecraft-bot/src/tools/` 注册表、各工具实现及 Python 执行器整理，覆盖 **39 个实际注册工具**。适合查看当前能做什么、如何调用、为什么失败，以及哪些复杂行为还没有实现。
+本文依据当前 `minecraft-bot/src/tools/` 注册表、各工具实现及 Python 执行器整理。工具名称与数量以运行时目录为准；适合查看当前能做什么、如何调用、为什么失败，以及哪些复杂行为还没有实现。
 
 文中范围和数量是代码默认值或硬限制，不代表 Minecraft 本身的限制。示例坐标、玩家昵称和实体 ID 仅展示格式，使用前应替换为当前世界的真实信息。源码更新后，以 `GET /api/tools` 返回的实际 Schema 为准。
 
@@ -112,7 +112,7 @@
 
 `find_interaction_positions` 只接受完整安全支撑和两格空气，排除危险支撑及其他实体占用，默认最多检查 245 个网格、radius=4 时最多 405 个。它不移动、不转头、不设路径，也不缓存候选。返回 `pathVerified:false`；半砖等复杂站位可能被保守排除。
 
-**到达“附近”不保证已经能交互。** 后续挖掘/放置/攻击仍要通过实际距离和目标条件检查。当前没有独立注册的自由转头或“跳起来同时向脚下搭方块”工具。
+**到达“附近”不保证已经能交互。** 后续挖掘/放置/攻击仍要通过实际距离和目标条件检查。当前没有独立注册的自由转头工具；跳起垫脚使用新工具`jump_place`，见[跳搭说明](excavation-tools.md)。
 
 ## 5. 方块查询与挖掘：9 个
 
@@ -124,7 +124,7 @@
 | `mine_block` | `{"block_name":"oak_log","position":{"x":10,"y":64,"z":8},"tool_name":"diamond_axe"}` | 挖掘一个明确坐标、明确名称的方块；可指定工具 | 可选 max_distance 为 1～4.5，默认 4.5；不自动导航、不自动拾取、不批量挖掘；Bot 脚下及紧邻脚边下方的方块会被拒绝，避免把自己困在坑里 |
 | `clear_path` | `{"position":{"x":10,"y":64,"z":8},"max_blocks":2}` | 为采集目标或掉落物有限清除当前直线路径上的天然阻挡方块 | max_blocks 为 1～8、默认 2；目标范围最多 8 格；只允许天然环境方块，不清除液体、矿石、功能方块、未知方块或脚下支撑；返回 `clearedBlocks` 和 `remainingBlocked` |
 | `inspect_vein` | `{"position":{"x":10,"y":64,"z":8},"block_name":"iron_ore"}` | 检查种子与六面相邻、已暴露的同类矿石 | 只读，目标16格内，固定最多7个位置，不遍历隐藏矿脉 |
-| `inspect_mining_route` | `{"position":{"x":10,"y":64,"z":8},"block_name":"iron_ore","purpose":"mine","max_clear_blocks":16}` | 读取地形，规划可挖掘通道，返回下一步 dig/move/ready 或不可达诊断 | purpose=mine/pickup；radius=1～16默认12，清障0～32默认16；最多512节点、相对起点上下4格；不改变世界 |
+| `inspect_mining_route` | `{"position":{"x":10,"y":64,"z":8},"block_name":"iron_ore","purpose":"mine","max_clear_blocks":64}` | 读取地形，规划可挖掘通道，返回下一步 dig/move/ready 或不可达诊断 | purpose=mine/pickup；radius=1～16默认12，清障0～64、单独调用默认16；mine_vein默认传入64总预算的剩余额度；最多512节点、相对起点上下4格；不改变世界 |
 | `mine_route_block` | 同 `inspect_mining_route` | 重新规划后挖当前第一块天然障碍，复用基础挖掘核验 | 只挖一块，不自动移动；不允许挖其它矿石/设施/危险地形 |
 | `mine_vein_block` | `{"position":{"x":10,"y":64,"z":8},"block_name":"iron_ore","tool_name":"iron_pickaxe"}` | 核验矿石风险与多个可见面，再复用基础挖掘 | 检查工具、液体邻接、坠落物和脚下支撑；用官方 raycast 挖掘面，不自动拾取 |
 
@@ -136,7 +136,7 @@
 
 `canSeeBlock` 检查射线遮挡，不要求当前已经朝向方块；Mineflayer 默认挖掘会转向目标。背对目标与隔墙是两种情况，转头不能消除实体障碍。采集 Skill 遇到有限遮挡时才调用 `clear_path`，清障后重新检查，不会打开全局自动挖掘。
 
-复杂矿区优先使用 Python [mine_vein Skill](../agent/skills/mine_vein/SKILL.md)。通道与拾取的最大清障数和步骤数由 Skill 统一控制；模型视图隐藏三个专用通道执行入口。通道规划优先现有道路，必要时开一人宽两格高的通道；上下移动只使用有可靠支撑的台阶，不搭柱/搭桥。矿脉只从已见种子或明确坐标沿新暴露的六邻接扩展，达到库存目标即停止。正常开路不回填，不保证能识别玩家用天然石头建造的结构；在授权矿区操作。
+复杂矿区优先使用 Python [mine_vein Skill](../agent/skills/mine_vein/SKILL.md)。默认region：从已加载矿石识别有界包围盒，先清障准确进入最近或指定entry_position，再固定切片挖掘；whole_vein最后统一拾取，quantity分段拾取，回收自身垫块并独立复查。quantity达到背包总数就停；whole_vein核验完整识别区域清空与入包数量。旧六邻接方式为strategy=adjacent，不搭块。通道、填充和拾取共享清障预算，跳搭默认300ms；不打开全局canDig。正常岩石开路不回填，不能识别人工石头；在授权矿区操作，失败保留未回收垫块位置。
 
 ## 6. 放置与建造：2 个
 
@@ -374,7 +374,7 @@ Python `smelt_item` Skill 当前只启动熔炼：新增原料 1～64，优先�
 - 熔炼时自动安排其他工作、发现敌人自动撤离并在安全后恢复任务。
 - 任意生物战斗、持续追击、自动打到死亡、远程武器或完整防御策略。
 - 通用道具使用、任意功能方块、任意模组协议/容器、任意 Minecraft 版本兼容。
-- 跳跃和放置等多个修改工具同时控制 Bot；当前没有“跳起垫脚”原子动作。
+- 多个独立修改工具同时控制Bot；“跳起垫脚”现在通过独立jump_place原子动作完成，不是并发调用jump和place_block。
 - 跨服务重启恢复任务、持久幂等记录、按附魔/NBT 精确选择同名物品。
 
 这些需要后续扩展工具、调度器或 Planning；应先判断缺的是操作接口、执行协调还是任务决策，不能仅靠提示词声称已经支持。
@@ -411,4 +411,4 @@ HTTP 外层还有一层 `{success,data,error}`，因此工具自身结果位于�
 
 同一操作重试前保留原 requestId 以便核对；新操作使用新 ID。停止或生命周期变化后重新获取目录代次。不要擅自获取新代次继续已取消的旧任务。后台租约、回执查询和任务提交格式见 [前置接口说明](tasks/task007-preparation.md)。
 
-本文是源码能力指南。工具目录当前共 39 项，具体定义以 GET /api/tools 为准。Task 006.5 阶段 C/D 与熔炼前置子工具的实现、自动化结果和游戏验收清单见 [阶段说明](tasks/task0065-skills.md)。本次没有连接真实 Minecraft 或请求付费 LLM。自动化通过不能替代组合流程的实际游戏测试。
+本文是源码能力指南。具体工具目录以 GET /api/tools 为准。Task 006.5 阶段 C/D 与熔炼前置子工具的实现、自动化结果和游戏验收清单见 [阶段说明](tasks/task0065-skills.md)。inspect_excavation_region、terrain_step、excavate_region_batch、jump_place的参数和直接测试见[区域挖掘与跳搭](excavation-tools.md)，mine_vein已默认组合区域工具。没有连接真实Minecraft或请求付费LLM，自动化通过不能替代实际游戏测试。

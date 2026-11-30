@@ -158,7 +158,8 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         execution_mode=execution_mode,
         task_planner_enabled=planner_enabled == "true",
         task_max_steps=bounded_int_range("TASK_MAX_STEPS", 24, 1, 64),
-        task_max_tool_calls=bounded_int_range("TASK_MAX_TOOL_CALLS", 32, 1, 64),
+        # 与ExecutionRequest的单任务工具预算上限一致，允许现有128次配置。
+        task_max_tool_calls=bounded_int_range("TASK_MAX_TOOL_CALLS", 32, 1, 192),
         task_timeout=bounded_number("TASK_TIMEOUT", 120, 600),
         task_max_consecutive_errors=bounded_int_range("TASK_MAX_CONSECUTIVE_ERRORS", 3, 1, 10),
         task_max_same_error=bounded_int_range("TASK_MAX_SAME_ERROR", 2, 1, 5),

@@ -1,5 +1,5 @@
 // 矿脉局部通道规划：只读取已加载方块，逐步建议动作；不更改 pathfinder 的 canDig。
-const { object, text, number, position } = require('../schema');
+const { object, text, number, position, describe } = require('../schema');
 const { ensure, vector, plainPosition, distance, items, state } = require('../common');
 
 const AIR = new Set(['air', 'cave_air', 'void_air']);
@@ -136,7 +136,8 @@ function planRoute(ctx, a) {
 
 module.exports = function registerVein(registry, { digBlock }) {
   registry.register({ name: 'inspect_vein', description: '只读检查矿石种子及六面相邻的同类、已暴露矿石；不穿透扫描整片矿脉。', mutates: false,
-    parameters: object({ position, block_name: text }),
+    parameters: object({ position: describe(position, '已发现的矿石种子或相邻矿石整数坐标。'),
+      block_name: describe(text, '检查的真实矿石方块名称，例如iron_ore。') }),
     execute(ctx, a) {
       ctx.check();
       const { bot } = ctx, origin = vector(a.position);
@@ -153,8 +154,12 @@ module.exports = function registerVein(registry, { digBlock }) {
       return state('completed', { blocks, scanned: 7, source: 'exposed_neighbors' });
     }
   });
-  const parameters = object({ position, block_name: text, purpose: { type: 'string', enum: ['mine', 'pickup'] },
-    radius: number(1, 16, true), max_clear_blocks: number(0, 32, true), tool_name: text }, ['position']);
+  const parameters = object({ position: describe(position, '矿石或掉落物所在目标整数坐标。'),
+    block_name: describe(text, '采矿目标的真实方块名称。'),
+    purpose: describe({ type: 'string', enum: ['mine', 'pickup'] }, '规划用途，mine采矿或pickup拾取。'),
+    radius: describe(number(1, 16, true), '局部通道搜索半径，默认12格。'),
+    max_clear_blocks: describe(number(0, 64, true), '本次局部规划允许清除的障碍数量，最多64；省略默认16，由Skill传入整项任务的剩余清障预算。'),
+    tool_name: describe(text, '可选指定背包中的矿石采集工具。') }, ['position']);
   registry.register({ name: 'inspect_mining_route', description: '只读规划有限矿脉通道：最多512个节点，天然支撑、两格空间，按距离与挖掘成本选择下一步；不会修改世界。',
     parameters, mutates: false, execute: planRoute });
   registry.register({ name: 'mine_route_block', description: '重新规划并只挖下一块已校验的通道障碍；复用基础挖掘，不开全局挖掘、不搭块。实际方块移除才确认成功。',
@@ -175,7 +180,8 @@ module.exports = function registerVein(registry, { digBlock }) {
     }
   });
   registry.register({ name: 'mine_vein_block', description: '矿脉 Skill 的单矿石操作：重新检查液体、坠落物及支撑，再复用基础挖掘与工具选择。',
-    parameters: object({ position, block_name: text, tool_name: text }, ['position', 'block_name']),
+    parameters: object({ position: describe(position, '要采集的单个矿石整数坐标。'),
+      block_name: describe(text, '指定目标的真实矿石名称。'), tool_name: describe(text, '可选指定背包中的采矿工具。') }, ['position', 'block_name']),
     async execute(ctx, a) {
       const route = planRoute(ctx, { ...a, purpose: 'mine', max_clear_blocks: 0 });
       ensure(route.reachable && route.next?.action === 'ready', 'ORE_NOT_REACHABLE', '矿石尚未处于可操作位置。');
@@ -190,3 +196,6 @@ module.exports = function registerVein(registry, { digBlock }) {
     }
   });
 };
+
+// 区域推进复用同一套实际表面射线检测，避免中心被挡却忽略可见表面。
+module.exports.sees = sees;

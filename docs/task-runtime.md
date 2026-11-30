@@ -133,7 +133,7 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 | 兜底 | 默认 | 作用 |
 | --- | ---: | --- |
 | `TASK_MAX_STEPS` | 24 | 模型调用轮数上限 |
-| `TASK_MAX_TOOL_CALLS` | 32 | 实际 Node 工具调用上限 |
+| `TASK_MAX_TOOL_CALLS` | 32 | 实际 Node 工具调用上限，允许1～192；Skill使用本轮剩余预算 |
 | `TASK_TIMEOUT` | 120s | 整个任务硬超时 |
 | `TASK_MAX_CONSECUTIVE_ERRORS` | 3 | 连续失败提示/兜底 |
 | `TASK_MAX_SAME_ERROR` | 2 | 同一失败动作不无限重试 |

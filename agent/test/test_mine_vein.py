@@ -107,7 +107,7 @@ class MineVeinTests(unittest.IsolatedAsyncioTestCase):
 
     def request(self, arguments=None, **extra):
         return SkillRequest.model_validate({"player": "Steve", "request_id": "vein1", "skill": "mine_vein",
-            "arguments": {"resource": "raw_iron", "count": 2, **(arguments or {})}, **extra})
+            "arguments": {"resource": "raw_iron", "count": 2, "strategy": "adjacent", **(arguments or {})}, **extra})
 
     async def finish(self, arguments=None, **extra):
         record = await self.manager.submit(self.request(arguments, **extra))
@@ -191,10 +191,10 @@ class MineVeinTests(unittest.IsolatedAsyncioTestCase):
         result = await self.finish()
         after = self.node.world()
         after["inventory"] = []
-        checks = MineVein().verify(MineVeinParameters(resource="raw_iron", count=2), result["data"], self.node.world(), after).checks
+        checks = MineVein().verify(MineVeinParameters(resource="raw_iron", count=2, strategy="adjacent"), result["data"], self.node.world(), after).checks
         self.assertFalse(checks[0].passed)
         result["data"]["mined"][-1]["position"]["x"] = 10
-        checks = MineVein().verify(MineVeinParameters(resource="raw_iron", count=2), result["data"], self.node.world(), self.node.world()).checks
+        checks = MineVein().verify(MineVeinParameters(resource="raw_iron", count=2, strategy="adjacent"), result["data"], self.node.world(), self.node.world()).checks
         self.assertFalse(checks[-1].passed)
 
     async def test_cancel_and_timeout_release_lease_during_navigation(self):
@@ -211,7 +211,7 @@ class MineVeinTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("mine_vein_block", self.names())
 
     async def test_strict_parameters_call_budget_disconnect_and_deduplication(self):
-        for args in [{"count": True}, {"vein_radius": 9}, {"max_clear_blocks": 33}, {"max_route_steps": 129},
+        for args in [{"count": True}, {"vein_radius": 9}, {"max_clear_blocks": 65}, {"max_route_steps": 129},
                      {"seed_position": {"x": "1", "y": 64, "z": 0}}]:
             with self.assertRaises(LLMError):
                 await self.manager.submit(self.request(args))
@@ -226,6 +226,15 @@ class MineVeinTests(unittest.IsolatedAsyncioTestCase):
         again = await self.manager.submit(self.request(request_id="dedup"))
         self.assertEqual(again["execution_id"], result["execution_id"])
         self.assertEqual(len(self.node.calls), before)
+
+    async def test_default_clear_budget_allows_more_than_32_and_node_route_accepts_64(self):
+        self.node.ore_clear = 33
+        result = await self.finish({"count": 1}, max_tool_calls=192)
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["data"]["cleared_blocks"], 33)
+        self.assertEqual(result["data"]["clear_budget"], 31)
+        first = next(a for n, a in self.node.calls if n == "inspect_mining_route")
+        self.assertEqual(first["max_clear_blocks"], 64)
 
     async def test_real_node_http_skill_tunnel_mining_pickup_and_final_verification(self):
         root = Path(__file__).resolve().parents[2] / "minecraft-bot"

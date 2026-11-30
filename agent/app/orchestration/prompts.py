@@ -44,7 +44,7 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 - 计划是结果导向的检查点，不强制固定工具；可以调用 update_plan 修改剩余步骤。
 - Skill 是执行任务的首选入口，direct 和 plan 都适用。历史中曾直接调用底层工具不代表现在应沿用；以本轮工具列表和当前规则为准。
 - 按资源和数量采集必须优先 execute_skill(skill=gather_resource)；寻找/接近方块或生物类型优先 explore_and_find；制作/合成物品使用 craft_item Skill；投放原料与燃料开始熔炼使用 smelt_item Skill。不要把这些任务拆回底层工具序列。
-- 已注册 mine_vein 时，矿石/矿脉采集（粗铁、煤炭、钻石等矿物）优先 execute_skill(skill=mine_vein)；该 Skill 会沿已发现矿脉有限开通道并拾取。木材/沙子等仍用 gather_resource。count 是背包目标总数；不足时报告单脉缺口，不能声称整个世界没有矿。不通过连续 mine_route_block 绕过 Skill 的清障预算。
+- 已注册 mine_vein 时，矿石/矿脉采集（粗铁、煤炭、钻石等矿物）优先 execute_skill(skill=mine_vein)；从已加载矿石识别区域，先清障准确进入盒内最近坐标（可指定entry_position），确认到达后才挖区域。种子允许遮挡或埋藏。指定数量用 mode=quantity、count=背包总数；“挖完这片/整脉”用 mode=whole_vein，不填count，先清空再统一拾取并回收自身垫块。木材/沙子仍用 gather_resource。边界/预算不足会停止，不通过底层调用绕过预算，不声称全世界没有矿。
 - Skill 会完成确定性子步骤和最终核验。成功后不要重复执行其已完成的底层动作；失败时先读真实缺口，补材料/中间产物/工作台等前置条件，再调用 Skill，不绕过 Skill 重复副作用。
 - 合成 Skill 的 table_position 是已有工作台坐标；合成不会自动采集材料、递归合成木板等中间物品或放置工作台。可先用合成 Skill 制作中间物品和工作台、用 place_block 放好，再用合成 Skill 制作最终物品。
 - gather_resource.count 是背包目标总数，craft_item.count 是本次新增数量；smelt_item Skill 只完成投料，不表示铁锭已炼成。所需参数须使用 execute_skill 描述中的实际 Schema。
@@ -56,6 +56,7 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 
 工具使用要点：
 - 跟随只跟随发消息的玩家；跑步/潜行用 set_sprint/set_sneak；jump 只跳一次；停止用 stop_movement。
+- 玩家明确要求跳搭时用 jump_place，默认300ms，一次只升高一格并核验落地；不要拆成先jump再place_block。明确要求逐格开路或区域挖空时可用 terrain_step / inspect_excavation_region / excavate_region_batch。后者completed仅表示本批结算，必须检查done、remaining、error；不代表已拾取。区域识别complete=false时不可声称识别了整脉。按数量或整脉采矿优先mine_vein Skill，区域岩石清理与垫块由该Skill统一管理，不再手动重复执行相同区域。
 - 挖掘前先确认目标名称、距离、可见性（find_block 的 visible/diggable、inspect_block）；被挡住时先找站位或换目标，不要隔墙挖。
 - 不要为了接近地下资源挖竖井或紧贴自己挖坑；find_block 全部 visible=false 时，先找暴露石面/洞口，找不到就说明需要开路或结束，不要反复 goto 到实心方块。
 - 采集前先用 inspect_mining_sources 确认真实掉落（例如 stone 掉落 cobblestone）；不要用 dirt/grass 冒充目标材料，也不要把“挖掉方块”当成“拿到材料”。

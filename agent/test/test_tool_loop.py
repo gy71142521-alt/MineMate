@@ -563,6 +563,24 @@ class ToolLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("mine_block", catalog)
         self.assertIn("query_status", catalog)
         self.assertIn("smelt_item", catalog)
+        excavation_examples = {
+            "inspect_excavation_region": {"position": {"x": 2, "y": 64, "z": 0}, "block_name": "iron_ore"},
+            "terrain_step": {"direction": "east", "mode": "ascend"},
+            "jump_place": {"block_name": "cobblestone", "place_delay_ms": 400},
+            "excavate_region_batch": {"bounds": {"min": {"x": 2, "y": 64, "z": 0},
+                                                  "max": {"x": 3, "y": 65, "z": 1}}, "max_blocks": 4, "entry_side": "north"},
+        }
+        for name, args in excavation_examples.items():
+            self.assertIn(name, catalog)
+            self.assertTrue(validate(catalog[name]["parameters"], args))
+            self.assertFalse(validate(catalog[name]["parameters"], {**args, "invented": True}))
+        for name, args in excavation_examples.items():
+            if name == "inspect_excavation_region":
+                continue
+            schema = catalog[name]["parameters"]
+            self.assertTrue(validate(schema, {**args, "place_delay_ms": 300}))
+            self.assertFalse(validate(schema, {**args, "place_delay_ms": 299}))
+            self.assertFalse(validate(schema, {**args, "place_delay_ms": 501}))
         for name in ("furnace_add_input", "furnace_add_fuel", "furnace_take_output"):
             self.assertIn(name, catalog)
             schema = catalog[name]["parameters"]

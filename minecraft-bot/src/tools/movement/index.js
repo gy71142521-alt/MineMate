@@ -346,6 +346,16 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
       const denied = checkAccess(username);
       return denied ? Promise.resolve(denied) : controls.startJump(username, signal);
     },
+    terrainMove: (username, target, options = {}) => {
+      const denied = checkAccess(username);
+      if (denied || task || controls.state().jumping) return Promise.resolve(denied ?? result(false, 'busy', '请先停止当前移动。', username));
+      return controls.terrain.move(target, options);
+    },
+    jumpPlace: (username, target, options = {}) => {
+      const denied = checkAccess(username);
+      if (denied || task || controls.state().jumping) return Promise.resolve(denied ?? result(false, 'busy', '请先停止当前移动。', username));
+      return controls.terrain.pillar(target, options);
+    },
     getMotionState: () => controls.state(),
     // 查询副本；停止后仍保留终态，不把 idle 误认为成功到达。
     getTask: (taskId) => history.has(taskId) ? structuredClone(history.get(taskId)) : null,

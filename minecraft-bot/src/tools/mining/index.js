@@ -26,16 +26,16 @@ function chooseTool(bot, block, requested) {
     block.canHarvest(item.type) && (!item.maxDurability || item.maxDurability - item.durabilityUsed > 1));
 }
 
-async function digBlock(ctx, a, { pathClear = false, visible = null, digFace = null } = {}) {
+async function digBlock(ctx, a, { pathClear = false, visible = null, digFace = null, terrainDescent = false } = {}) {
   const { bot } = ctx;
   let block = blockAt(ctx, a.position, a.max_distance ?? 4.5);
   ensure(block.name === a.block_name, 'BLOCK_CHANGED', '目标方块与指定名称不一致。');
   ensure(!PROTECTED.test(block.name), 'PROTECTED_BLOCK', '该方块不允许自动破坏。');
   if (pathClear) ensure(isClearable(block), 'PATH_BLOCK_NOT_SAFE', '路径上的方块不在自动清障允许范围内。');
   const floor = bot.entity.position.floored();
-  ensure(!(floor.x === a.position.x && floor.z === a.position.z && floor.y - 1 === a.position.y), 'UNSAFE_TARGET', '不能挖掘 Bot 脚下的支撑方块。');
+  ensure(terrainDescent || !(floor.x === a.position.x && floor.z === a.position.z && floor.y - 1 === a.position.y), 'UNSAFE_TARGET', '不能挖掘 Bot 脚下的支撑方块。');
   const nearFloor = Math.max(Math.abs(a.position.x - floor.x), Math.abs(a.position.z - floor.z)) <= 1;
-  ensure(!(nearFloor && a.position.y < floor.y), 'UNSAFE_TARGET', '目标在 Bot 脚边下方，挖掉可能把自己困在坑里。');
+  ensure(terrainDescent || !(nearFloor && a.position.y < floor.y), 'UNSAFE_TARGET', '目标在 Bot 脚边下方，挖掉可能把自己困在坑里。');
   ensure(block.hardness >= 0 && typeof block.canHarvest === 'function', 'NOT_DIGGABLE', '方块无法安全挖掘。');
   const tool = chooseTool(bot, block, a.tool_name);
   if (tool) {
@@ -81,6 +81,7 @@ function lineBlocks(bot, target) {
 }
 
 function registerMining(registry) {
+  require('./excavation')(registry, { digBlock });
   require('./vein')(registry, { digBlock });
   require('./sources')(registry);
   registry.register({ name: 'inspect_block', description: '只读查询明确坐标的实际方块名称、距离和可挖/可见情况；用于挖掘前识别目标，不检查放置。', mutates: false,
@@ -118,7 +119,10 @@ function registerMining(registry) {
     }
   });
   registry.register({ name: 'clear_path', description: '受控清理 Bot 到明确坐标之间当前视线/通行线上的少量天然方块；每次最多清除8个，不挖掘功能方块、矿石、液体、脚下支撑或未知方块，清障后必须重新寻路和核验。',
-    parameters: object({ position, max_blocks: number(1, 8, true), max_distance: number(1, 8, false), tool_name: text }, ['position']),
+    parameters: object({ position: describe(position, '需要接近的目标方块或掉落物整数坐标。'),
+      max_blocks: describe(number(1, 8, true), '本次最多清除的障碍数量，默认2。'),
+      max_distance: describe(number(1, 8, false), '本次有限清障范围，默认8格。'),
+      tool_name: describe(text, '可选指定背包中的挖掘工具。') }, ['position']),
     async execute(ctx, a) {
       const maximum = a.max_blocks ?? 2;
       const maxDistance = a.max_distance ?? 8;

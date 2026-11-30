@@ -38,6 +38,18 @@ function worldFixture(t) {
   return { bot, set, dug, inventory, tools, run: (name, args) => tools.execute(name, args, 'Steve') };
 }
 
+test('矿脉通道接收64块剩余清障预算，超过64仍在执行前拒绝', async t => {
+  const f = worldFixture(t);
+  f.set('iron_ore', 3, 64, 0);
+  const args = { position: { x: 3, y: 64, z: 0 }, block_name: 'iron_ore', max_clear_blocks: 64 };
+  const route = await f.run('inspect_mining_route', args);
+  assert.equal(route.success, true, JSON.stringify(route));
+  assert.equal(route.data.reachable, true);
+  assert.equal((await f.run('inspect_mining_route', { ...args, max_clear_blocks: 65 })).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await f.run('mine_route_block', { ...args, max_clear_blocks: 65 })).error.code, 'INVALID_ARGUMENT');
+  assert.equal(f.dug.length, 0);
+});
+
 test('矿脉邻接查询只返回种子及新暴露六邻接矿石，不读取整片埋藏矿脉', async t => {
   const f = worldFixture(t);
   f.set('iron_ore', 2, 64, 0); f.set('iron_ore', 3, 64, 0); f.set('iron_ore', 4, 64, 0);

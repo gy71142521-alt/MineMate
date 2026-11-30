@@ -4,6 +4,7 @@ const { Vec3 } = require('vec3');
 const { createToolSystem } = require('./src/tools');
 const { createApiServer } = require('./src/httpServer');
 const { createPerception } = require('./src/tools/perception');
+const regionMode = process.argv.includes('--region');
 const bot = new EventEmitter();
 bot.registry = require('prismarine-registry')('1.21.4');
 const World = require('prismarine-world')(bot.registry), Chunk = require('prismarine-chunk')(bot.registry);
@@ -11,13 +12,14 @@ bot.world = new World().sync;
 for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) bot.world.setColumn(x, z, new Chunk({ minY: -64, worldHeight: 384 }));
 const set = (name, x, y, z) => bot.world.setBlockStateId(new Vec3(x, y, z), bot.registry.blocksByName[name].minStateId);
 for (let x = -3; x <= 12; x++) for (let z = -3; z <= 3; z++) set('stone', x, 63, z);
-for (let x = -1; x <= 10; x++) {
+for (let x = -1; !regionMode && x <= 10; x++) {
   for (const z of [-1, 1]) for (let y = 64; y <= 68; y++) set('bedrock', x, y, z);
   set('bedrock', x, 67, 0);
 }
-set('stone', 2, 64, 0); set('stone', 2, 65, 0);
+if (!regionMode) { set('stone', 2, 64, 0); set('stone', 2, 65, 0); }
 for (const x of [6, 7]) set('iron_ore', x, 64, 0);
-bot.entity = { id: 1, position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, isValid: true };
+bot.entity = { id: 1, position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, isValid: true, onGround: true };
+bot.look = async () => {};
 bot.entities = { 1: bot.entity }; bot.isAlive = true; bot.health = 20; bot.food = 20;
 bot.game = { minY: -64, height: 384, dimension: 'overworld' };
 bot.blockAt = p => bot.world.getBlock(p.floored());
@@ -57,6 +59,7 @@ bot.pathfinder = { goal: null, setGoal(goal) {
 } };
 let task = null, taskId = 0;
 const movement = { stop: () => ({ ok: true }), getState: () => ({ type: 'idle' }),
+  terrainMove: async (_who, point) => { bot.entity.position = point.clone(); return { ok: true }; },
   goTo: (_who, x, y, z) => { bot.entity.position = new Vec3(x + 0.5, y, z + 0.5);
     task = { taskId: ++taskId, status: 'arrived' }; return { ok: true, taskId }; }, getTask: () => task };
 const logger = { log() {}, error() {}, warn() {} };

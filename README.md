@@ -5,6 +5,8 @@ Minecraft Java Edition AI 玩伴。Node.js 负责游戏控制，Python Agent 负
 日志的级别、请求 ID、脱敏规则和常见错误码排查见 [日志与诊断说明](docs/logging.md)。
 
 查看 [现有工具使用指南](docs/tools-guide.md)：列出游戏工具的能力、参数示例、前置条件、数量/距离限制、组合流程及常见错误。
+新增四个工具：区域识别、逐格清障升降、区域批量挖掘和独立跳搭，已接入矿脉Skill。参数、逐条PowerShell测试及结果判读见 [区域挖掘与跳搭](docs/excavation-tools.md)。跳搭默认300ms后只放一次并核验落地，允许显式配置300～500ms。
+区域批量挖掘现采用固定切片蛇形顺序：前侧逐片清理、片内自上而下，后续批次沿同一队列继续；支持`-EntrySide north/south/west/east`固定入口，日志显示当前片、行和目标坐标。
 Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持久化与恢复语义见 [记忆与上下文说明](docs/memory.md)。
 
 面向中期汇报的功能与阶段总结见 [MineMate 中期汇报说明文档](docs/midterm-report.md)。
@@ -31,7 +33,7 @@ Task 006.5 已实现阶段 A 基础设施，以及 `explore_and_find`、`gather_
 
 自然语言目标采用 **Skill 优先**：搜索、采集、合成、启动熔炼优先走 `execute_skill`；合成和方块搜索的重叠底层入口已从模型工具列表移除，旧记忆输出这些调用时会被拦截。放工作台、具体坐标挖掘、战斗索敌、独立补燃料/取产品等操作仍使用 Tool。重启 Python 后可从 `[Skills] 模型选择 skill=... arguments=...` 查看参数；无需重置记忆。规则、边界和验收示例见 [任务执行架构](docs/task-runtime.md#41-skill-优先路由)。
 
-新增第五个 Skill [mine_vein](agent/skills/mine_vein/SKILL.md)：采矿优先调用，沿新暴露的六面相邻矿石采集；必要时按挖掘成本规划有限两格高通道，单步清障、导航并重新检查，拾取也使用同一预算。不会挖空包围盒、搭块或启用全局自动挖掘。重启 Node/Python 后可说“采集这片铁矿，让背包有3个粗铁”，或运行 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-mine-vein.ps1 -Player Steve -Resource raw_iron -Count 3`；明确种子加 `-SeedX 10 -SeedY 64 -SeedZ 8`。count 包含已有库存；单脉不足如实返回缺口。详细顺序、边界和游戏验收见 [矿脉 SOP](agent/skills/mine_vein/SOP.md)。普通采集 Skill 保持兼容；矿脉 Skill 尚须真实 Minecraft 验收。
+第五个 Skill [mine_vein](agent/skills/mine_vein/SKILL.md)默认采用区域流程：从已加载种子识别包围盒 → 清障准确进入盒内最近或指定坐标 → 盒内区域挖掘 → whole_vein最后统一拾取（quantity分段核对库存） → 回收自身垫块 → 独立复查。岩石不回填，全局canDig保持关闭。重启Node/Python，可说“采集这片铁矿，让背包有3个粗铁”（quantity，count包含已有库存），或“把这片铁矿挖完并捡起来”（whole_vein，不填count）。脚本 `scripts/test-mine-vein.ps1 -Player Steve -Resource raw_iron -Count 3`，整脉改为 `-Mode whole_vein`；明确种子加 `-SeedX 10 -SeedY 64 -SeedZ 8`，指定盒内脚部入口加 `-EntryX 10 -EntryY 64 -EntryZ 8`；区域模式允许遮挡或埋藏种子。旧六邻接方式用 `-Strategy adjacent`。识别不完整、预算不足、掉落未确认或垫块无法安全回收均报告失败并保留进度。详细参数、顺序与验收见 [矿脉 SOP](agent/skills/mine_vein/SOP.md)，本轮自动化不代表真实Minecraft验收。
 
 ## 临时测试启动器（Windows）
 

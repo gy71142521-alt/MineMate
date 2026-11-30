@@ -1,6 +1,8 @@
 # MineMate Minecraft LAN Bot
 
-> 当前能力请先看 [39 个游戏工具使用指南](../docs/tools-guide.md)，包含聊天入口、参数、执行结果、熔炉占用等限制，以及与后续 Planning 的边界。
+> 区域识别、逐格清障升降、区域批量挖掘及独立跳搭四工具已接入mine_vein Skill；默认300ms跳搭、返回字段和逐项测试见[区域挖掘与跳搭](../docs/excavation-tools.md)。旧六邻接方式通过strategy=adjacent保留，仍须真实游戏验证新组合流程。
+
+> 当前能力请先看 [游戏工具使用指南](../docs/tools-guide.md)，包含聊天入口、参数、执行结果、熔炉占用等限制，以及与后续 Planning 的边界。
 
 > Planning 前置衔接已新增后台执行接口和查询工具。资源名称解析由注册目录中的 `resolve_resource` 负责，直接读取运行时 registry；详见 [接口、示例及验收说明](../docs/tasks/task007-preparation.md)。本次不生成 LLM 计划，原 Task 006 消息循环保留原有请求时限；长任务请提交新后台 API。
 
