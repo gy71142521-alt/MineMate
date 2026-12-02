@@ -18,6 +18,7 @@ from .node_client import NodeApiError, NodeClient
 from .schemas import GotoRequest, MovementRequest
 from .intent import MessageRequest
 from .llm_client import LLMClient, LLMError
+from .inventory_policy import InventoryPolicy
 from .memory import (
     AdaptiveSummarizer,
     MemoryConfig,
@@ -65,6 +66,7 @@ async def lifespan(_app):
 app = FastAPI(title="MineMate Agent", version="0.1.0", lifespan=lifespan)
 client = NodeClient(settings)
 llm_client = LLMClient(settings)
+task_manager.inventory_policy = InventoryPolicy(llm_client)
 memory_manager: MemoryManager | None = None
 if settings.memory_enabled:
     memory_config = MemoryConfig(

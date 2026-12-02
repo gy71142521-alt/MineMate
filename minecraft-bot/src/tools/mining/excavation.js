@@ -150,8 +150,17 @@ async function performTerrainStep(ctx, a, deps) {
     ensure(direction, 'INVALID_ARGUMENT', '方向必须为东西南北、up或down。');
     const front = start.offset(...direction);
     if (mode === 'auto') {
-      mode = a.target_y > start.y && full(read(ctx, front)) ? 'ascend'
-        : a.target_y < start.y ? 'descend' : 'flat';
+      const headEmpty = AIR.has(read(ctx, front.offset(0, 1, 0)).name);
+      const feetEmpty = AIR.has(read(ctx, front).name);
+      if (headEmpty && feetEmpty) {
+        // N1=N2=0优先向前走，不因最终目标Y不同而先挖前方地面。
+        // 一格深沟槽允许自然下落；使用低一格的真实落点核验，不能继续等待原高度。
+        mode = full(read(ctx, front.offset(0, -1, 0))) ? 'flat' : 'descend';
+        ctx.logger?.log(`[Excavation] N1=0 N2=0 action=walk landing_y=${start.y + (mode === 'descend' ? -1 : 0)}`);
+      } else {
+        mode = a.target_y > start.y && full(read(ctx, front)) ? 'ascend'
+          : a.target_y < start.y ? 'descend' : 'flat';
+      }
     }
     target = front.offset(0, mode === 'ascend' ? 1 : mode === 'descend' ? -1 : 0, 0);
     cells = mode === 'ascend' ? [start.offset(0, 2, 0), target.offset(0, 1, 0), target]
@@ -363,7 +372,7 @@ module.exports = function registerExcavation(registry, deps) {
       max_volume: describe(number(1, 512, true), '允许识别的最大包围盒体积，默认256格。') }, []), execute: inspectRegion });
   registry.register({ name: 'terrain_step', description: '清障并准确推进一格，结束后恢复执行前的水平朝向及俯仰角。支持方向east/west/north/south/up/down。水平mode默认auto，根据target_y选择平移/升降；up清头顶后跳搭，需要scaffold_block。down专门允许挖脚下并落下一格，普通mine_block规则不变。返回实际位置及挖/放记录。',
     parameters: object({ direction: describe({ type: 'string', enum: [...Object.keys(OFFSETS), 'up', 'down'] }, '单步方向，up跳搭，down挖脚下下降。'),
-      mode: describe({ type: 'string', enum: ['auto', 'flat', 'ascend', 'descend'] }, '水平方向的升降模式，默认auto。'),
+      mode: describe({ type: 'string', enum: ['auto', 'flat', 'ascend', 'descend'] }, '默认auto：前方头/脚两格都是空气时先向前走，一格深槽可自然下落；其它情况参考target_y升降。flat明确保持高度。'),
       target_y: describe(number(-2048, 2047, true), 'auto模式参考的最终脚部高度。'),
       scaffold_block: describe(text, '跳搭使用的垫块，默认cobblestone。'), tool_name: describe(text, '可选的背包挖掘工具名称。'),
       ...budgetSchema,

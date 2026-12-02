@@ -71,6 +71,23 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.execute.await_count, 1)
         self.assertEqual(client.cancel.await_count, 0)
 
+    async def test_explicit_drop_uses_real_tool_even_for_last_diamond(self):
+        runtime, llm, client = self.runtime()
+        schema = {"type": "object", "properties": {
+            "item_name": {"type": "string"},
+            "count": {"type": "integer", "minimum": 1, "maximum": 16}},
+            "required": ["item_name", "count"], "additionalProperties": False}
+        client.catalog.return_value = ({"drop_item": {
+            "name": "drop_item", "description": "任意物品", "parameters": schema}}, 1)
+        client.execute.return_value = {"success": True, "tool": "drop_item",
+                                       "data": {"status": "completed", "dropped": 1}, "error": None}
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("drop_item", {"item_name": "diamond", "count": 1})]},
+            {"tool_calls": [finish_call("丢出来了。")]}]
+        result = await runtime.run(MessageRequest(player="Steve", message="丢出最后一个钻石"))
+        self.assertEqual(result["reply"], "丢出来了。")
+        self.assertEqual(client.execute.call_args.args[:2], ("drop_item", {"item_name": "diamond", "count": 1}))
+
     async def test_runtime_routes_registered_skill_and_returns_skill_evidence(self):
         class Registry:
             def list(self):
@@ -121,6 +138,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["reply"], "工作台做好了。")
         self.assertEqual(skills.request.skill, "craft_item")
         self.assertEqual(skills.request.arguments, {"item_name": "crafting_table", "count": 1})
+        self.assertEqual(skills.request.goal, "做一个工作台")
         client.execute.assert_not_awaited()
         tool_messages = [m for m in llm.tool_completion.call_args_list[1].args[0] if m.get("role") == "tool"]
         self.assertTrue(tool_messages)
@@ -172,6 +190,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             ("explore_and_find", {"target_kind": "block", "target": "crafting_table"}),
             ("smelt_item", {"item_name": "raw_iron", "count": 3}),
             ("mine_vein", {"resource": "raw_iron", "count": 3}),
+            ("chop_tree", {"root_position": {"x": 3, "y": 64, "z": 0}}),
         ]
         for mode in ("direct", "plan"):
             for name, arguments in examples:

@@ -105,6 +105,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 ## 9. 统一游戏工具开发规范（Task 006）
 
 - 游戏实现统一放在 `minecraft-bot/src/tools/`，按 movement、perception、mining、building、combat、inventory、interaction、crafting 分类。
+- terrain_step的auto先按前方N1/N2判断：两格空气优先向前，不因目标Y较低就先挖N3。允许有已加载低一格支撑的一格深沟槽自然下落，用真实落点核验，再按新高度继续；不跳、不挖槽底、不放块。显式flat保持同高支撑合同。修改此分支须回归一格深三格宽槽、平地上下目标Y、负坐标树根进入与全套区域/跳搭；不能只删除support检查却仍等待原高度。
 - 逐格移动的drop在空中等待重力，落地后必须复用居中纠偏；禁止只等待无法自然归零的水平误差。禁止用临时潜行减速；水平容差为0.2格，容差内松开前进并等待自然阻力消除惯性，到达同时检查高度、落地及水平速度收敛。失败日志保留mode/target/actual/horizontal_error/onGround。更改控制后覆盖窄通道、负坐标/负高度、落地惯性和原升降/跳搭回归，不直接改写bot.entity位置或速度。
 - 区域批量挖掘顺序由mining/excavation-order.js生成：首次按最近水平外侧面或entry_side固定进入面及首行方向，前后切片、片内自上而下蛇形；接近期间锁定当前目标，禁止每步按距离重排。片清空后进入其底层通道再挖下一片。相同玩家/维度/整数bounds跨批次复用Node内存队列（最多32项、闲置10分钟过期），不创建另一套执行队列；用registry generation使停止、生命周期和旧代次失效。返回sequence和targetHistory，记录片/行/队列序号；axis_order只决定接近路线。旧requestId只回放回执，新批次须新ID；uncertain不自动续挖；REGION_CHANGED仅检测同一次调用中已确认清空的位置被外部补放。新调用重新读取当前方块，批次之间补放旧位置允许按原队列回退处理，保留入口与蛇形顺序；本工具明确放置的垫块不误报。不自动拾取。
 - 区域工具：mining/excavation.js注册inspect_excavation_region/terrain_step/excavate_region_batch，building/pillar.js注册jump_place；复用digBlock，不嵌套registry.execute。脚下下降仅内部terrainDescent授权。movement/terrain.js由现有controls物理帧驱动，停止/生命周期/超时清理控制，在途placeBlock结算前不释放锁。terrain_step结算恢复yaw/pitch，取消后不迟到转头。跳搭默认300ms、可配300～500，仍检查实际高度、完整垫块和落地。记录placedBlocks，单工具不自动回收。外壳识别读已加载埋藏信息，不声称视觉；最多4096不同格、512体积，complete=false明确标记。同一只读入口可用bounds复查，不能混用种子扩张参数。批次completed只表示结算，必须检查done/remaining/error；不自动拾取。可选target_block/max_target_blocks/max_clear_blocks/max_place_blocks在副作用前拦截，通道也计预算；省略保持旧工具行为。见docs/excavation-tools.md。
@@ -115,7 +116,8 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - 游戏修改工具互斥，停止优先取消；超时后等待底层调用结算再释放锁。每次异步步骤前后检查取消与连接状态。
 - 功能方块使用独立适配器，窗口在结束、异常、取消时清理。持续操作必须有界，失败不得自动无限重试。
 - 修改工具时运行全部旧测试及相关新增测试，并分别报告自动化结果与真实游戏验证状态。
-- 丢弃工具不判断物品价值，不设物品白名单；按用户明确指定的名称和数量执行，允许钻石、附魔装备及背包最后一件物品。保留单次数量限制与结果验证；价值偏好留待后续记忆/学习层处理。
+- 丢弃工具不判断物品价值，不设物品白名单；玩家明确指定名称和数量时执行，允许钻石、附魔装备及最后一件，不得按价值拒绝或额外确认。实际拾取返回INVENTORY_FULL时允许LLM按真实背包和当前目标选择不重要物品腾空间；禁止硬编码价值排序，未满包不擅自丢弃。保留单次数量限制与真实结果验证，见docs/inventory-management.md。
+- drop_item的朝向实现放inventory/drop.js：recipient递给真实4.5格内玩家，先look(force=true)再waitForTicks(1)保证服务器先收到朝向；不把丢出当玩家已拾取。满包if_full_for与recipient互斥，使用真实pickup_entity_id或当前候选，有限读取8方向/40格后水平向外抛；同一锁内恢复yaw/pitch并等一帧，取消/生命周期变化不迟到恢复。collect_item恢复后读取当前坐标转向，沿同一实体移动有界更新目标，不能因GoalNear坐标取整对静止物品反复重规划。不引入另一套移动控制、不改写实体位置或速度。修改须回归丢弃/取消/异常/满包Skill及真实寻路物理模拟，游戏验收独立进行。
 - 移动统一由 `tools/movement/index.js` 管理任务，`controls.js` 管理跑步/潜行持续模式和单次跳跃，`tools.js` 注册新移动工具；禁止另建方向控制或寻路循环。切换本控制器目标保留模式，停止/失败/超时/死亡/断线清理；正常到达保留模式直到关闭。
 - 跑步只设置 pathfinder 跑步许可，潜行优先并在关闭后恢复原设置。同步模式工具可在导航等待期间执行，不取得或替换导航锁；跳跃及其它异步修改工具仍互斥。跳跃只发一个物理帧脉冲，观察起跳和落地；升级 Mineflayer/pathfinder 时须复查事件顺序及起跳队列清理，并重跑实际物理模拟集成测试与游戏验收。
 - 熔炉子工具放在 `tools/crafting/furnace.js`，配方/燃料唯一支持表在 `crafting/data.js`，由运行时 registry 过滤；不得在 Python 复制燃料/配方清单。添加与补充统一为增量投料/加燃料，非空槽须同类，空燃料槽优先煤炭；不同原料/产品或空间不足时拒绝，不擅自清炉。使用官方 putInput/putFuel/takeOutput，取产品仅取当前整栈，不用 transfer 把剩余产品写回只读输出槽；加工中须预留完整栈容量。核验窗口背包与槽位增减，并考虑真实加工/燃烧；未知结果返回 uncertain，不重发副作用。保留原 smelt_item 接口的空炉/整批合同，炉子选择属于后续 Skill。
@@ -141,6 +143,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - SKILL.md 的 YAML `name` 仅使用小写字母、数字和连字符，例如 `explore-and-find`；Python 包名及现有 API 注册名继续使用下划线，例如 `explore_and_find`，在说明中明确对应关系。
 - 通过 `SkillRuntime.call()` 调用工具，每次逻辑操作提供唯一 `operation_id`，根据最新 Node 目录再次验证。重复同 ID 只复用结果，不重复副作用；参数变化则拒绝。同一 Skill 的工具串行执行，轮询必须有调用次数和时间上限。
 - Skill 与显式后台工具序列共用 `TaskManager` 的执行槽、租约、心跳、账本、回执与取消；禁止另建争用 Bot 的独立任务队列。Skill 不得创建脱离执行器生命周期的后台任务，不得绕过 ToolClient 操作 Minecraft。
+- Skill拾取容量恢复统一由ExecutionContext处理：仅collect_item明确返回INVENTORY_FULL时调用InventoryPolicy让LLM选择，再复用原drop_item与原拾取；不从头重启Skill，不逐个正常工具调用LLM。每Skill最多3轮、每轮最多4次丢弃，消耗原调用预算，保留原租约/账本/幂等；整批校验且执行前复读库存，过期选择/模型失败/uncertain/取消/断线不得继续副作用。SkillRequest.goal携带当前用户目标，HTTP脚本省略时使用Skill参数；这是满包异常恢复，不是另一套Planner。
 - `execute()` 返回的数据不是成功凭证。`verify()` 必须对实际执行前后快照检查所有 `success_criteria`，提供结构化证据；失败或不确定结果不得标为 completed。Skill 内部使用确定性程序，不逐个工具调用 LLM。
 - 同一玩家的 `request_id` 在后台工具任务和 Skill 中共享幂等范围，最多保留 64 个内存记录。停止、死亡、换维度、断线和 Node 重启后，不得续跑失效租约；不提供跨重启自动恢复。
 - 生产 Skill 统一由 `agent/skills/catalog.py` 注册。已实现 A 基础设施、B `explore_and_find`、C `gather_resource`、D `craft_item` 和 E `smelt_item`，后续按 F LLM 集成与真实游戏验收逐步推进；具体合同、风险与验收见 `docs/tasks/task0065-skills.md`。Mock/回环 HTTP 测试不等同于 Minecraft 验收。
@@ -149,11 +152,13 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - `gather_resource` 清障必须走 Node `clear_path`，不得打开 Pathfinder 全局 `canDig`。只沿 Bot 到明确目标的有限射线清除允许的天然方块，单次最多 8 块；不挖液体、脚下支撑、矿石、功能方块和未知方块。每次清障后重新导航/检查目标。挖后拾取先核对背包，再读取 `nearby_entities` 中真实掉落实体位置/ID，必要时有限清障后拾取；最终以背包净增量确认。
 - `mine_vein` 在agent/skills/mine_vein/，复用同一SkillRegistry/TaskManager与_Gather资源/库存读取。默认strategy=region：从已加载且名称匹配的种子（允许遮挡/埋藏）识别包围盒；先选盒内最近脚部坐标或entry_position，phase=enter按直角路径清障准确进入，独立快照核验后才phase=excavate。旧adjacent仍要求暴露种子。mode=quantity要求count库存总数；whole_vein省略count，核验整个已识别区域为空及实际入包。region.py串行组合原工具，不逐块调用LLM；skill.py保留strategy=adjacent的旧六邻接、仅quantity合同。区域半径各轴最多8、体积最多128，不能把边界截断当整脉识别成功，也不全局找矿。
 - 区域Skill逐批传剩余矿石/清障/垫块预算给Node，填充/通道/拾取共用默认及最多64清障和128步，最多32目标矿石；whole_vein清空后统一拾取，quantity保留分段拾取；pickup出盒后先重新进入原入口再挖。进入阶段同样记账和消耗预算，未确认到达不许开始区域挖掘，回传entry_evidence。batch.error不能被completed掩盖。正常终态只回收实际placedBlocks记账的位置：先查材质，脚下terrain_step(down)核验支撑，其它用原导航/mine_block，再独立查空气；材质改变/不可达保留位置并失败。不确定/取消后禁止继续副作用，垫块回收不保证掉落全部入包。最终以执行器前后快照、固定bounds只读复查、入包和回收证据验证。旧vein.js局部通道与六邻接工具不重写，全局canDig仍false。天然石头与人工石头无法仅凭材质区分，不声称已识别所有玩家建筑。
-- 自然语言已注册矿脉 Skill 时，矿物目标优先 `execute_skill(mine_vein)`，木材/沙子仍走 gather_resource；模型视图隐藏三个专用通道执行入口，由 Skill 管理统一预算。Skill Schema 必须完整提供，不得截断长描述而丢失后注册 Skill 的参数。正常脚本/HTTP 单工具接口继续保留。
+- 自然语言已注册矿脉 Skill 时，矿物目标优先 `execute_skill(mine_vein)`，按数量采集木材/沙子仍走 gather_resource，整棵砍树优先 chop_tree；模型视图隐藏三个专用通道执行入口，由 Skill 管理统一预算。Skill Schema 必须完整提供，不得截断长描述而丢失后注册 Skill 的参数。正常脚本/HTTP 单工具接口继续保留。
 - `craft_item.count` 是本次期望新增产物数（1～16），不能扣除已有产物；整批配方报告实际增量。先用 Node `inspect_recipe` 查询真实材料缺口及 `requiresTable`，缺材料不导航/合成，需要工作台才搜索接近并复查。合成工具一次提交，未知结果不重发；最终独立验证实际背包净增量和维度。不在 Python 维护配方表，不自动采集、放工作台或递归调用其它 Skill。
 - 交互站位导航须显式考虑到达容差：`goto_position.arrival_range` 可选 0～2、默认 2；合成 Skill 用 0 进入目标脚部方块，再复查实际距离和视线。不得把 GoalNear 默认两格的“已到达”当成一定可以交互；不能为修复 Skill 改掉原有聊天/HTTP 导航的默认行为。工作台失败保留 workbench_check 诊断，并使用真实 A* 或包含到达误差的模拟测试。
 - 熔炼 Skill `smelt_item` 当前仅投放原料和燃料，复用 inspect_smelting_recipe/open_furnace/furnace_add_input/furnace_add_fuel；禁止调用 furnace_take_output 或旧 smelt_item(start)，不等待产品、不轮询、不自动续补，不实现收集 Skill。每次新增 1～64，逐炉投入 min(剩余量, 64-已有原料)，最多 8 炉、每炉提交一次；煤炭优先、同类槽补充、真实距离/视线和修改前复查保持。use_existing 仅允许同工艺续接，不取已有产品，输出满槽跳过；容量不足保留已投/剩余量并失败。最终独立核验原料/燃料背包变化、炉内原料/产品按 Node 配方折算守恒和同维度；completed 只表示投料完成，completion_scope=furnace_loading、smelting_completed=null。弱燃料一次最多 64，剩余需求及未知燃烧容量明确标记需后续处理，不承诺整批完成，也不建立长期燃料预留。结束即释放控制权，不创建后台监视器；未知结果不重发，取消不回滚。旧 wait_timeout 仅兼容且忽略，总任务超时/调用预算继续生效。
 - `gather_resource.count` 是背包目标总数，先扣除已有数量。采集来源通过 Node 只读工具 `inspect_mining_sources` 查询运行时 drops，不得在 Python 硬编码掉落表；来源只是可能结果，附魔/数据包仍须以真实背包验证。挖掘与拾取分别核验；脚下支撑/已尝试坐标跳过，无实体只能有界短查，未知结果不得继续挖掘。当前初始搜索半径最多 16 格，不自动合成工具或全局探索。
+
+- chop_tree Skill按用户直树干方案在agent/skills/chop_tree/独立注册：inspect_tree只读识别运行时原木、树根、整列及土壤，默认16格、最多32高/4096格读取，分叉/2×2拒绝。准确进入树根后向上砍，够不到时用实际入包的同树种原木连续跳搭3格，默认300ms；仅原始树干计采集数量，叶子等计64清障预算。沿实际placedBlocks逆序下降回收，不挖原土壤；最终独立复查整列清空、土壤不变、返回树根、同维度和背包净增≥树干原数量。高处材料未入包不冒充可搭块，不确定/取消后不补发清理，保留垫柱位置。复用原Node工具和TaskManager，不复制底层移动/挖掘，测试物理fixture在minecraft-bot/test-support/physics.js共用。自然语言整棵砍树优先chop_tree；按数量采集原木仍gather_resource。新增Tree Skill需覆盖直树干与三格跳搭/回收、异常、真实HTTP物理模拟及手动Minecraft验收。
 
 ## 12. 记忆与上下文（Memory）
 

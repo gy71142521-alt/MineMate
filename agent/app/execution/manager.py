@@ -6,13 +6,16 @@ import re
 import time
 import uuid
 from contextlib import suppress
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .. import diagnostics
 from ..llm_client import LLMError
 from ..tool_client import ToolClient, validate
 from .models import ExecutionRequest, Step, TaskRequest
 from .references import ReferenceError, resolve, validate_template
+
+if TYPE_CHECKING:
+    from ..inventory_policy import InventoryPolicy
 
 logger = logging.getLogger("minemate.execution")
 
@@ -41,8 +44,10 @@ def evidence(snapshot: dict) -> dict:
 class TaskManager:
     """一个后台串行执行槽；不接收代码、不生成计划、不自动重试副作用。"""
 
-    def __init__(self, client: ToolClient, *, poll_interval: float = 2, heartbeat_interval: float = 5):
+    def __init__(self, client: ToolClient, *, poll_interval: float = 2, heartbeat_interval: float = 5,
+                 inventory_policy: "InventoryPolicy | None" = None):
         self.client = client
+        self.inventory_policy = inventory_policy
         self.poll_interval, self.heartbeat_interval = poll_interval, heartbeat_interval
         self.records: dict[str, dict] = {}
         self._work: dict[str, asyncio.Task] = {}
@@ -349,6 +354,7 @@ class ExecutionContext:
         self._busy = False
         self._unconfirmed = False
         self._operations: dict[str, dict] = {}
+        self._inventory_recoveries = 0
 
     def close(self) -> None:
         self._closed = True
@@ -396,7 +402,7 @@ class ExecutionContext:
         operation = {"fingerprint": fingerprint, "result": None}
         self._operations[operation_id] = operation
         try:
-            result = await self._manager._call(self._record, self._request, self._catalog, name, arguments)
+            result = await self._call_with_inventory_recovery(name, arguments)
             self._check()
             async with asyncio.timeout(wait_seconds):
                 result = await self._manager._wait(self._record, self._request, self._catalog, step, arguments, result)
@@ -412,6 +418,57 @@ class ExecutionContext:
             raise ExecutionError("WAIT_TIMEOUT", uncertain=True) from None
         finally:
             self._busy = False
+
+    async def _call_with_inventory_recovery(self, name: str, arguments: dict) -> dict:
+        while True:
+            try:
+                return await self._manager._call(self._record, self._request, self._catalog, name, arguments)
+            except ExecutionError as error:
+                # 仅恢复拾取前明确失败的容量检查；unknown/uncertain 不重发。
+                if (name != "collect_item" or error.code != "INVENTORY_FULL" or error.uncertain
+                        or self._manager.inventory_policy is None):
+                    raise
+                if self._inventory_recoveries >= 3:
+                    raise ExecutionError("INVENTORY_RECOVERY_LIMIT") from None
+                self._inventory_recoveries += 1
+                before = await self.snapshot()
+                context = {"player": self._request.player, "goal": getattr(self._request, "goal", ""),
+                           "skill": getattr(self._request, "skill", None),
+                           "skill_arguments": getattr(self._request, "arguments", {}),
+                           "pickup": arguments}
+                try:
+                    choices = await self._manager.inventory_policy.choose(before, context, self._catalog)
+                except LLMError as model_error:
+                    # 模型不可用时尚未丢弃；保留真实错误，不误报游戏控制失效。
+                    raise ExecutionError(model_error.code) from None
+                self._check()
+                if self._record["calls"] + len(choices) + 1 > self._request.max_tool_calls:
+                    raise ExecutionError("CALL_LIMIT")
+                # 重新读取真实库存；LLM 等待期间可能发生自动拾取或玩家给物品。
+                current = await self.snapshot()
+                if current.get("inventory") != before.get("inventory"):
+                    # 槽位/数量变了，原先满包证据及模型取舍已过期，不继续丢弃。
+                    raise ExecutionError("INVENTORY_CHANGED")
+                live = inventory_counts(current)
+                for choice in choices:
+                    live[choice["item_name"]] = live.get(choice["item_name"], 0) - choice["count"]
+                    if live[choice["item_name"]] < 0:
+                        raise ExecutionError("INVENTORY_CHANGED")
+                for choice in choices:
+                    self._check()
+                    logger.info("[Inventory] 满背包腾空间 task=%s item=%s count=%d",
+                                self._record["task_id"], choice["item_name"], choice["count"])
+                    # 在Node真正丢弃前再次核对容量；已有空位就跳过后续丢弃。
+                    dropped = await self._manager._call(self._record, self._request, self._catalog, "drop_item",
+                                                       {**choice, "if_full_for": arguments["item_name"],
+                                                        **({"pickup_entity_id": arguments["entity_id"]}
+                                                           if "entity_id" in arguments else {})})
+                    self._check()
+                    if dropped.get("data", {}).get("skipped") == "space_available":
+                        logger.info("[Inventory] 已有接收空间，停止后续丢弃 task=%s", self._record["task_id"])
+                        break
+                # 保持同一逻辑 operation_id/租约/互斥锁；每次 HTTP 调用有独立回执。
+                # 下一轮仍由 Node 实际容量和拾取增量决定成功，不能靠模型声明成功。
 
     def finish(self, data: dict, verification: dict) -> None:
         self._check()

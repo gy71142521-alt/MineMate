@@ -405,6 +405,7 @@ class AgentRuntime:
                 remaining_calls = max(1, self.settings.task_max_tool_calls - state.tool_calls)
                 skill_request = SkillRequest.model_validate({
                     "player": request.player,
+                    "goal": request.message,
                     "request_id": f"runtime-skill-{uuid.uuid4().hex}",
                     "skill": skill_name,
                     "arguments": skill_args,

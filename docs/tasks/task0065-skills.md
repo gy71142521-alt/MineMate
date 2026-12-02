@@ -323,7 +323,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-gather-skill.
 - 每个目标按坐标去重；初始/挖前的脚下支撑都禁止。不可达、方块变化、无视线可有限换候选；缺工具、满背包或未知结果停止。
 - mine_block 只证明方块移除。先检查是否已经自动拾取，必要时 collect_item；只有 ITEM_ENTITY_MISSING 可短暂重查，最多 5 次、间隔 0.25 秒。未确认背包增加则 uncertain，不继续破坏更多资源。
 - 来源只是静态注册表的可能掉落。精准采集、时运、模组或数据包可能改变实际结果，以实际背包为准。没有可靠来源时返回 MINING_SOURCE_UNKNOWN/MISMATCH。
-- 背包满由拾取工具检查，当前没有完整的挖前容量预检；失败时已经挖出的物品可能仍在地面，不会自动丢弃其它物品腾空间。
+- 背包满由拾取工具检查，当前没有完整挖前容量预检。当前共享执行器在collect_item明确返回INVENTORY_FULL后调用LLM选择真实丢弃项，有界腾空间再继续原拾取；模型不可用/无法选择时失败，已挖物品可能仍在地面。详见../inventory-management.md。
 - data 保留 initial_count、current_count、collected（相对初始数量的净增加）、remaining、来源与扫描/截断标记、尝试和挖掘数量；最近 16 条 attempts 用于观察，完整工具账本在 steps。
 - 不探索新路点、不挖隧道、不合成工具，不会为了采集而放置方块或攻击。资源不足或预算耗尽时报告真实缺口，不表示世界中没有资源。
 - count 虽允许 1～256，但当前单次搜索最多尝试 64 个方块，且搜索半径、背包空间、工具耐久和工具调用预算仍有限；大目标可能需要分批执行或后续扩展任务预算。

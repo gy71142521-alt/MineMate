@@ -1,81 +1,59 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { EventEmitter } = require('node:events');
 const { Vec3 } = require('vec3');
-const { createToolSystem } = require('../src/tools');
-const { createMovementController } = require('../src/tools/movement');
+const { fixture } = require('../test-support/physics');
 
-// 使用真实方块、世界、pathfinder和物理模拟；服务器挖掘/放置回执用受控世界更新替代。
-function fixture(t, { ownerUsername = '', origin = new Vec3(0.5, 64, 0.5) } = {}) {
-  const bot = new EventEmitter();
-  bot.version = '1.21.4'; bot.registry = require('prismarine-registry')(bot.version);
-  const World = require('prismarine-world')(bot.registry), Chunk = require('prismarine-chunk')(bot.registry);
-  bot.world = new World().sync;
-  const chunkX = Math.floor(origin.x / 16), chunkZ = Math.floor(origin.z / 16);
-  for (let x = chunkX - 1; x <= chunkX + 1; x++) for (let z = chunkZ - 1; z <= chunkZ + 1; z++) bot.world.setColumn(x, z, new Chunk({ minY: -64, worldHeight: 384 }));
-  const set = (name, x, y, z) => bot.world.setBlockStateId(new Vec3(x, y, z), bot.registry.blocksByName[name].defaultState);
-  for (let x = Math.floor(origin.x) - 10; x <= Math.floor(origin.x) + 12; x++)
-    for (let z = Math.floor(origin.z) - 10; z <= Math.floor(origin.z) + 10; z++)
-      for (let y = Math.max(-64, Math.floor(origin.y) - 4); y < Math.floor(origin.y); y++) set('stone', x, y, z);
-  bot.entity = { id: 1, position: origin.clone(), velocity: new Vec3(0, 0, 0),
-    onGround: true, eyeHeight: 1.62, height: 1.8, width: 0.6, effects: {}, attributes: {}, yaw: 0, pitch: 0 };
-  bot.entities = { 1: bot.entity }; bot.players = {}; bot.isAlive = true; bot.food = 20;
-  bot.game = { minY: -64, height: 384, dimension: 'overworld' };
-  const inventory = ['iron_pickaxe', 'cobblestone'].map((name, i) => ({ name, type: bot.registry.itemsByName[name].id,
-    count: i ? 64 : 1, maxDurability: i ? null : 250, durabilityUsed: 0 }));
-  bot.inventory = { slots: [], items: () => inventory, emptySlotCount: () => 30 };
-  bot.controlState = Object.fromEntries(['forward', 'back', 'left', 'right', 'jump', 'sprint', 'sneak'].map(k => [k, false]));
-  bot.jumpQueued = false; bot.jumpTicks = 0;
-  bot.setControlState = (k, value) => { if (k === 'jump' && value && !bot.controlState.jump) bot.jumpQueued = true; bot.controlState[k] = value; };
-  bot.getControlState = k => bot.controlState[k];
-  bot.clearControlStates = () => { for (const k in bot.controlState) bot.controlState[k] = false; };
-  bot.look = async (yaw, pitch) => { bot.entity.yaw = yaw; bot.entity.pitch = pitch; };
-  bot.lookAt = async p => { const d = p.minus(bot.entity.position.offset(0, 1.62, 0)); await bot.look(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z))); };
-  bot.blockAt = p => bot.world.getBlock(p.floored());
-  bot.canSeeBlock = b => {
-    const eye = bot.entity.position.offset(0, 1.62, 0), end = b.position.offset(0.5, 0.5, 0.5);
-    return bot.world.raycast(eye, end.minus(eye).normalize(), eye.distanceTo(end) + 0.01)?.position.equals(b.position) ?? false;
+test('只读树木识别从运行时树种选择，向下找到土壤树根，返回完整单列树干', async t => {
+  const f = fixture(t);
+  f.set('podzol', 3, 63, 0);
+  for (let y = 64; y <= 73; y++) f.set('birch_log', 3, y, 0);
+  f.set('birch_leaves', 3, 74, 0);
+  f.bot.findBlocks = args => {
+    assert.ok(Array.isArray(args.matching));
+    assert.ok(args.matching.includes(f.bot.registry.blocksByName.birch_log.id));
+    return [new Vec3(3, 66, 0), new Vec3(3, 67, 0)];
   };
-  bot.canDigBlock = b => b.diggable && b.position.offset(0.5, 0.5, 0.5).distanceTo(bot.entity.position.offset(0, 1.65, 0)) <= 5.1;
-  bot.equip = async item => { bot.heldItem = item; }; bot.unequip = async () => { bot.heldItem = null; };
-  const digs = [], placements = [];
-  bot.dig = async b => { await bot.lookAt(b.position.offset(0.5, 0.5, 0.5)); digs.push(b.position.clone()); set('air', b.position.x, b.position.y, b.position.z); };
-  bot.stopDigging = () => {};
-  let elapsed = 0;
-  t.mock.method(performance, 'now', () => elapsed);
-  bot.placeBlock = async (reference, face) => {
-    const dest = reference.position.plus(face);
-    assert.ok(bot.entity.position.y >= dest.y + 1, '放置前身体必须已离开目标一格');
-    assert.equal(bot.blockAt(dest).name, 'air');
-    placements.push({ position: dest.clone(), time: elapsed, y: bot.entity.position.y });
-    set(bot.heldItem.name, dest.x, dest.y, dest.z); bot.heldItem.count--;
-  };
-  bot.loadPlugin = plugin => plugin(bot);
-  const { Physics, PlayerState } = require('prismarine-physics');
-  const world = { getBlock: p => bot.blockAt(p) };
-  bot.physics = Physics(require('minecraft-data')(bot.version), world);
-  const movement = createMovementController(bot, { ownerUsername, logger: { log() {}, error() {} } });
-  const tools = createToolSystem(bot, { movement, ownerUsername, logger: { log() {}, error() {} } });
-  tools.guardMovement(); bot.emit('spawn');
-  t.after(() => { tools.dispose(); movement.dispose(); });
-  const tick = async () => {
-    elapsed += 50;
-    bot.physics.simulatePlayer(new PlayerState(bot, bot.controlState), world).apply(bot);
-    bot.emit('physicsTick');
-    await new Promise(resolve => setImmediate(resolve));
-  };
-  async function drive(promise, { onTick, maxTicks = 220 } = {}) {
-    let done = false, result, failure;
-    promise.then(r => { done = true; result = r; }, e => { done = true; failure = e; });
-    for (let i = 0; i < maxTicks && !done; i++) { await tick(); await onTick?.(i); }
-    if (!done) { tools.cancel('Steve'); await tick(); }
-    assert.ok(done, '动作必须有界完成');
-    if (failure) throw failure;
-    return result;
-  }
-  return { bot, set, tools, movement, digs, placements, inventory, tick, drive,
-    run: (name, args, id) => tools.execute(name, args, 'Steve', id) };
-}
+  const r = await f.run('inspect_tree', {});
+  assert.equal(r.success, true, JSON.stringify(r)); assert.equal(r.data.height, 10);
+  assert.deepEqual(r.data.root, { x: 3, y: 64, z: 0 }); assert.equal(r.data.blockName, 'birch_log');
+  assert.equal(r.data.hasLeaves, true); assert.equal(r.data.shape, 'single_column');
+  assert.equal(f.digs.length + f.placements.length, 0);
+});
+
+test('树木识别拒绝分叉、2x2、高度截断、非原木、非土壤和未知区块', async t => {
+  const f = fixture(t), root = { x: 3, y: 64, z: 0 };
+  f.set('dirt', 3, 63, 0);
+  for (let y = 64; y <= 68; y++) f.set('oak_log', 3, y, 0);
+  f.set('oak_log', 4, 66, 0);
+  assert.equal((await f.run('inspect_tree', { root_position: root })).error.code, 'UNSUPPORTED_TREE_SHAPE');
+  f.set('air', 4, 66, 0);
+  f.set('birch_log', 3, 69, 0);
+  assert.equal((await f.run('inspect_tree', { root_position: root })).error.code, 'UNSUPPORTED_TREE_SHAPE');
+  f.set('air', 3, 69, 0);
+  assert.equal((await f.run('inspect_tree', { root_position: root, max_height: 3 })).error.code, 'TREE_HEIGHT_LIMIT');
+  assert.equal((await f.run('inspect_tree', { root_position: root, block_name: 'oak_planks' })).error.code, 'NOT_TREE_LOG');
+  f.set('stone', 3, 63, 0);
+  assert.equal((await f.run('inspect_tree', { root_position: root })).error.code, 'TREE_ROOT_NOT_ON_SOIL');
+  f.set('dirt', 3, 63, 0);
+  const read = f.bot.blockAt;
+  f.bot.blockAt = p => p.x === 4 && p.y === 65 ? null : read(p);
+  assert.equal((await f.run('inspect_tree', { root_position: root })).error.code, 'CHUNK_UNAVAILABLE');
+  assert.equal(f.digs.length, 0);
+});
+
+test('固定树干复查在砍后仍可读取，剩余垫块不得当清空，土壤独立返回', async t => {
+  const f = fixture(t), root = { x: 3, y: 64, z: 0 };
+  f.set('dirt', 3, 63, 0); f.set('oak_log', 3, 65, 0);
+  const args = { root_position: root, block_name: 'oak_log', height: 10 };
+  let r = await f.run('inspect_tree', args);
+  assert.equal(r.data.remainingLogs, 1); assert.equal(r.data.remaining.length, 1);
+  f.set('air', 3, 65, 0);
+  r = await f.run('inspect_tree', args);
+  assert.deepEqual(r.data.remaining, []); assert.equal(r.data.ground.name, 'dirt');
+  assert.equal((await f.run('inspect_tree', { ...args, height: 33 })).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await f.run('inspect_tree', { ...args, max_height: 10 })).error.code, 'INVALID_ARGUMENT');
+  assert.equal(f.digs.length + f.placements.length, 0);
+});
 
 test('先按直角路径准确进入盒内：只挖路径，分批续接，随后才运行区域队列', async t => {
   const f = fixture(t);
@@ -217,14 +195,54 @@ test('实际物理模拟：上台阶清头顶、下台阶和挖脚下下降均�
   assert.equal(f.bot.blockAt(new Vec3(0, 62, 0)).name, 'stone');
 });
 
-test('普通挖掘仍拒绝脚下，逐格推进拒绝无落脚支撑和功能方块', async t => {
+test('普通挖掘仍拒绝脚下，显式flat拒绝无同高支撑，功能方块仍保护', async t => {
   const f = fixture(t);
   assert.equal((await f.run('mine_block', { position: { x: 0, y: 63, z: 0 }, block_name: 'stone' })).error.code, 'UNSAFE_TARGET');
   f.set('air', 1, 63, 0);
-  assert.equal((await f.run('terrain_step', { direction: 'east' })).error.code, 'NO_SUPPORT');
+  assert.equal((await f.run('terrain_step', { direction: 'east', mode: 'flat' })).error.code, 'NO_SUPPORT');
   f.set('stone', 1, 63, 0); f.set('chest', 1, 64, 0);
   assert.equal((await f.run('terrain_step', { direction: 'east' })).error.code, 'PROTECTED_BLOCK');
   assert.equal(f.digs.length, 0);
+});
+
+test('N1=N2=0时自动前进优先，不为追逐较低目标提前挖地面', async t => {
+  for (const targetY of [63, 64, 65]) {
+    const f = fixture(t);
+    const r = await f.drive(f.run('terrain_step', { direction: 'east', target_y: targetY }));
+    assert.equal(r.success, true, JSON.stringify(r)); assert.equal(r.data.mode, 'flat');
+    assert.ok(f.bot.entity.position.distanceTo(new Vec3(1.5, 64, 0.5)) <= 0.2);
+    assert.equal(f.digs.length + f.placements.length, 0);
+    assert.equal(f.bot.blockAt(new Vec3(1, 63, 0)).name, 'stone');
+  }
+});
+
+test('N1=N2=0时向前走入一格深槽，自然落地，不跳跃、不挖地面', async t => {
+  const f = fixture(t);
+  for (let z = -1; z <= 1; z++) f.set('air', 1, 63, z);
+  let jumped = false;
+  const r = await f.drive(f.run('terrain_step', { direction: 'east', target_y: 64 }), {
+    onTick: () => { jumped ||= f.bot.getControlState('jump'); },
+  });
+  assert.equal(r.success, true, JSON.stringify(r)); assert.equal(r.data.mode, 'descend');
+  assert.ok(f.bot.entity.position.distanceTo(new Vec3(1.5, 63, 0.5)) <= 0.2);
+  assert.equal(f.bot.entity.onGround, true); assert.equal(jumped, false);
+  assert.equal(f.digs.length + f.placements.length, 0);
+});
+
+test('temp.md白桦树与一格深三格宽沟槽：先下落再上台阶准确进入树根', async t => {
+  const f = fixture(t, { origin: new Vec3(-2.4996561365123293, -60, 87.58289130579666) });
+  for (let x = -4; x <= -2; x++) f.set('air', x, -61, 88);
+  f.set('dirt', -3, -61, 89);
+  for (let y = -60; y <= -55; y++) f.set('birch_log', -3, y, 89);
+  const root = { x: -3, y: -60, z: 89 };
+  const r = await f.drive(f.run('excavate_region_batch', { phase: 'enter', entry_position: root,
+    bounds: { min: root, max: { ...root, y: -55 } }, target_block: 'birch_log', max_blocks: 4,
+    max_target_blocks: 6, max_clear_blocks: 64, max_place_blocks: 0 }));
+  assert.equal(r.data.error, null, JSON.stringify(r)); assert.equal(r.data.entryReached, true);
+  assert.ok(f.bot.entity.position.distanceTo(new Vec3(-2.5, -60, 89.5)) <= 0.2);
+  assert.equal(f.bot.blockAt(new Vec3(-3, -61, 89)).name, 'dirt');
+  assert.ok(f.digs.every(p => p.x === -3 && p.z === 89 && [-60, -59].includes(p.y)));
+  assert.equal(f.placements.length, 0);
 });
 
 test('实际物理模拟：独立跳搭默认300ms只放一次，确认升高一格和真实方块', async t => {

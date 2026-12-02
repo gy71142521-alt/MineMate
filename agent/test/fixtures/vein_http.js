@@ -18,8 +18,12 @@ for (let x = -1; !regionMode && x <= 10; x++) {
 }
 if (!regionMode) { set('stone', 2, 64, 0); set('stone', 2, 65, 0); }
 for (const x of [6, 7]) set('iron_ore', x, 64, 0);
-bot.entity = { id: 1, position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, isValid: true, onGround: true };
-bot.look = async () => {};
+bot.entity = { id: 1, position: new Vec3(0.5, 64, 0.5), eyeHeight: 1.62, yaw: 0, pitch: 0, isValid: true, onGround: true };
+bot.look = async (yaw, pitch) => { bot.entity.yaw = yaw; bot.entity.pitch = pitch; };
+bot.lookAt = async point => {
+  const d = point.minus(bot.entity.position.offset(0, bot.entity.eyeHeight, 0));
+  await bot.look(Math.atan2(-d.x, -d.z), Math.atan2(d.y, Math.hypot(d.x, d.z)));
+};
 bot.entities = { 1: bot.entity }; bot.isAlive = true; bot.health = 20; bot.food = 20;
 bot.game = { minY: -64, height: 384, dimension: 'overworld' };
 bot.blockAt = p => bot.world.getBlock(p.floored());

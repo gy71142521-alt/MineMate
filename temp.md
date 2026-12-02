@@ -1,128 +1,232 @@
- .\scripts\test-mine-vein.ps1 -Player ArmothRain -Resource raw_iron -Mode whole_vein
-[Skill] execution_id=b0e89ac34a3647d7b5ebc6e1bf0eb1e6 mode=whole_vein strategy=region
-[Skill] status=running stage= inventory=/3 mined= cleared= calls=0
-[Skill] status=running stage= inventory=/3 mined= cleared= calls=1
-[Skill] status=failed stage=incomplete inventory=11/3 mined=0 cleared=0 calls=12
+PS D:\桌面\MineMate> .\scripts\test-chop-tree.ps1 -Player ArmothRain
+[Skill] execution_id=4b092d4c17314d8998857a0fc7498870 skill=chop_tree
+[Skill] status=running stage= inventory= mined=1 climbs= cleared= calls=0
+[Skill] status=failed stage=incomplete inventory=0 mined=0 climbs=0 cleared=0 calls=3
 {
-    "execution_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6",
+    "execution_id":  "4b092d4c17314d8998857a0fc7498870",
     "player":  "ArmothRain",
-    "request_id":  "vein-b28b3d4f92c745c98576c98ccb62ddb1",
-    "skill":  "mine_vein",
+    "request_id":  "tree-cd706495c3a04027b056cda99dadbb5f",
+    "skill":  "chop_tree",
     "success":  false,
     "status":  "failed",
     "data":  {
                  "stage":  "incomplete",
-                 "query":  "raw_iron",
-                 "item_name":  "raw_iron",
-                 "count_mode":  "total",
-                 "requested_total":  null,
-                 "initial_count":  11,
-                 "current_count":  11,
-                 "collected":  0,
-                 "remaining":  null,
-                 "origin":  {
-                                "x":  7.238772029543282,
-                                "y":  -60,
-                                "z":  86.05450562243608
-                            },
-                 "search_center":  {
-                                       "x":  7.238772029543282,
-                                       "y":  -60,
-                                       "z":  86.05450562243608
-                                   },
+                 "tree":  {
+                              "status":  "completed",
+                              "root":  {
+                                           "x":  -3,
+                                           "y":  -60,
+                                           "z":  89
+                                       },
+                              "blockName":  "birch_log",
+                              "itemName":  "birch_log",
+                              "height":  6,
+                              "trunk":  [
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -60,
+                                                                 "z":  89
+                                                             }
+                                            },
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -59,
+                                                                 "z":  89
+                                                             }
+                                            },
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -58,
+                                                                 "z":  89
+                                                             }
+                                            },
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -57,
+                                                                 "z":  89
+                                                             }
+                                            },
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -56,
+                                                                 "z":  89
+                                                             }
+                                            },
+                                            {
+                                                "name":  "birch_log",
+                                                "position":  {
+                                                                 "x":  -3,
+                                                                 "y":  -55,
+                                                                 "z":  89
+                                                             }
+                                            }
+                                        ],
+                              "bounds":  {
+                                             "min":  {
+                                                         "x":  -3,
+                                                         "y":  -60,
+                                                         "z":  89
+                                                     },
+                                             "max":  {
+                                                         "x":  -3,
+                                                         "y":  -55,
+                                                         "z":  89
+                                                     }
+                                         },
+                              "ground":  {
+                                             "name":  "dirt",
+                                             "position":  {
+                                                              "x":  -3,
+                                                              "y":  -61,
+                                                              "z":  89
+                                                          }
+                                         },
+                              "hasLeaves":  true,
+                              "shape":  "single_column",
+                              "complete":  true,
+                              "distance":  1.5028443142642725,
+                              "scanned":  56,
+                              "candidatesTruncated":  false,
+                              "rejected":  [
+
+                                           ],
+                              "source":  "runtime_registry_loaded_column"
+                          },
+                 "item_name":  "birch_log",
                  "dimension":  "overworld",
-                 "sources":  [
-                                 "deepslate_iron_ore",
-                                 "iron_ore"
-                             ],
-                 "sources_truncated":  false,
-                 "scans":  0,
-                 "search_radius":  16,
-                 "coverage_complete":  false,
-                 "candidates_truncated":  false,
-                 "attempt_count":  0,
-                 "blocks_mined":  0,
-                 "attempts":  [
-
-                              ],
-                 "tool_name":  null,
-                 "clear_enabled":  true,
-                 "clear_budget":  64,
-                 "cleared_blocks":  0,
-                 "clear_attempts":  [
-
-                                    ],
-                 "seed":  null,
+                 "initial_count":  13,
+                 "current_count":  0,
                  "mined":  [
 
                            ],
-                 "bounds":  null,
-                 "route_steps":  0,
-                 "route_history":  [
-
-                                   ],
-                 "completion_scope":  "identified_region",
-                 "vein_exhausted":  false,
-                 "strategy":  "region",
-                 "mode":  "whole_vein",
-                 "batches":  0,
-                 "batch_history":  [
-
-                                   ],
                  "scaffolds":  [
 
                                ],
-                 "placed_count":  0,
-                 "cleanup_verified":  false,
-                 "drops_verified":  false,
-                 "discovery_complete":  false,
-                 "region_check":  null,
-                 "failure":  "ORE_SEED_NOT_FOUND"
+                 "clear_budget":  64,
+                 "cleared_blocks":  0,
+                 "route_steps":  1,
+                 "climbs":  0,
+                 "climb_rounds":  0,
+                 "tree_check":  null,
+                 "failure":  "NO_SUPPORT"
              },
     "error":  {
-                  "code":  "ORE_SEED_NOT_FOUND",
+                  "code":  "NO_SUPPORT",
                   "message":  "æ§è¡æªç¡®è®¤æææ»¡è¶³ï¼è¯·æçæ§è¡è®°å½ä¸æ¸¸æç°åºï¼ªèªå¨éè¯ã"
               },
     "verification":  null,
     "steps":  [
                   {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_1",
-                      "tool":  "resolve_resource",
+                      "request_id":  "4b092d4c17314d8998857a0fc7498870_1",
+                      "tool":  "inspect_tree",
                       "arguments":  {
-                                        "query":  "raw_iron",
-                                        "kind":  "item"
+                                        "radius":  16,
+                                        "max_height":  32
                                     },
                       "status":  "completed",
                       "result":  {
                                      "success":  true,
-                                     "tool":  "resolve_resource",
+                                     "tool":  "inspect_tree",
                                      "data":  {
                                                   "status":  "completed",
-                                                  "available":  true,
-                                                  "source":  "runtime_registry",
-                                                  "query":  "raw_iron",
-                                                  "kind":  "item",
-                                                  "candidates":  [
-                                                                     {
-                                                                         "kind":  "item",
-                                                                         "name":  "raw_iron",
-                                                                         "displayName":  "Raw Iron",
-                                                                         "id":  810,
-                                                                         "stackSize":  64,
-                                                                         "confidence":  1
-                                                                     },
-                                                                     {
-                                                                         "kind":  "item",
-                                                                         "name":  "raw_iron_block",
-                                                                         "displayName":  "Block of Raw Iron",
-                                                                         "id":  82,
-                                                                         "stackSize":  64,
-                                                                         "confidence":  0.85
-                                                                     }
-                                                                 ],
-                                                  "ambiguous":  false,
-                                                  "truncated":  false,
-                                                  "registryVersion":  "1.21.1"
+                                                  "root":  {
+                                                               "x":  -3,
+                                                               "y":  -60,
+                                                               "z":  89
+                                                           },
+                                                  "blockName":  "birch_log",
+                                                  "itemName":  "birch_log",
+                                                  "height":  6,
+                                                  "trunk":  [
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -60,
+                                                                                     "z":  89
+                                                                                 }
+                                                                },
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -59,
+                                                                                     "z":  89
+                                                                                 }
+                                                                },
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -58,
+                                                                                     "z":  89
+                                                                                 }
+                                                                },
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -57,
+                                                                                     "z":  89
+                                                                                 }
+                                                                },
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -56,
+                                                                                     "z":  89
+                                                                                 }
+                                                                },
+                                                                {
+                                                                    "name":  "birch_log",
+                                                                    "position":  {
+                                                                                     "x":  -3,
+                                                                                     "y":  -55,
+                                                                                     "z":  89
+                                                                                 }
+                                                                }
+                                                            ],
+                                                  "bounds":  {
+                                                                 "min":  {
+                                                                             "x":  -3,
+                                                                             "y":  -60,
+                                                                             "z":  89
+                                                                         },
+                                                                 "max":  {
+                                                                             "x":  -3,
+                                                                             "y":  -55,
+                                                                             "z":  89
+                                                                         }
+                                                             },
+                                                  "ground":  {
+                                                                 "name":  "dirt",
+                                                                 "position":  {
+                                                                                  "x":  -3,
+                                                                                  "y":  -61,
+                                                                                  "z":  89
+                                                                              }
+                                                             },
+                                                  "hasLeaves":  true,
+                                                  "shape":  "single_column",
+                                                  "complete":  true,
+                                                  "distance":  1.5028443142642725,
+                                                  "scanned":  56,
+                                                  "candidatesTruncated":  false,
+                                                  "rejected":  [
+
+                                                               ],
+                                                  "source":  "runtime_registry_loaded_column"
                                               },
                                      "error":  null
                                  },
@@ -130,10 +234,11 @@
                       "after":  null
                   },
                   {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_2",
+                      "request_id":  "4b092d4c17314d8998857a0fc7498870_2",
                       "tool":  "inspect_mining_sources",
                       "arguments":  {
-                                        "item_name":  "raw_iron",
+                                        "item_name":  "birch_log",
+                                        "block_name":  "birch_log",
                                         "max_results":  16
                                     },
                       "status":  "completed",
@@ -142,13 +247,10 @@
                                      "tool":  "inspect_mining_sources",
                                      "data":  {
                                                   "status":  "completed",
-                                                  "item":  "raw_iron",
+                                                  "item":  "birch_log",
                                                   "sources":  [
                                                                   {
-                                                                      "name":  "deepslate_iron_ore"
-                                                                  },
-                                                                  {
-                                                                      "name":  "iron_ore"
+                                                                      "name":  "birch_log"
                                                                   }
                                                               ],
                                                   "available":  true,
@@ -162,404 +264,202 @@
                       "after":  null
                   },
                   {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_3",
-                      "tool":  "find_block",
+                      "request_id":  "4b092d4c17314d8998857a0fc7498870_3",
+                      "tool":  "excavate_region_batch",
                       "arguments":  {
-                                        "block_name":  "deepslate_iron_ore",
-                                        "radius":  16,
-                                        "max_results":  16
+                                        "bounds":  {
+                                                       "min":  {
+                                                                   "x":  -3,
+                                                                   "y":  -60,
+                                                                   "z":  89
+                                                               },
+                                                       "max":  {
+                                                                   "x":  -3,
+                                                                   "y":  -55,
+                                                                   "z":  89
+                                                               }
+                                                   },
+                                        "phase":  "enter",
+                                        "entry_position":  {
+                                                               "x":  -3,
+                                                               "y":  -60,
+                                                               "z":  89
+                                                           },
+                                        "max_blocks":  4,
+                                        "max_steps":  16,
+                                        "target_block":  "birch_log",
+                                        "max_target_blocks":  6,
+                                        "max_clear_blocks":  64,
+                                        "max_place_blocks":  0
                                     },
                       "status":  "completed",
                       "result":  {
                                      "success":  true,
-                                     "tool":  "find_block",
+                                     "tool":  "excavate_region_batch",
                                      "data":  {
                                                   "status":  "completed",
-                                                  "blocks":  [
+                                                  "bounds":  {
+                                                                 "min":  {
+                                                                             "x":  -3,
+                                                                             "y":  -60,
+                                                                             "z":  89
+                                                                         },
+                                                                 "max":  {
+                                                                             "x":  -3,
+                                                                             "y":  -55,
+                                                                             "z":  89
+                                                                         }
+                                                             },
+                                                  "done":  false,
+                                                  "remaining":  6,
+                                                  "steps":  1,
+                                                  "phase":  "enter",
+                                                  "entryReached":  false,
+                                                  "entryPosition":  {
+                                                                        "x":  -3,
+                                                                        "y":  -60,
+                                                                        "z":  89
+                                                                    },
+                                                  "dugBlocks":  [
 
-                                                             ],
-                                                  "truncated":  false
+                                                                ],
+                                                  "placedBlocks":  [
+
+                                                                   ],
+                                                  "position":  {
+                                                                   "x":  -2.4996561365123293,
+                                                                   "y":  -60,
+                                                                   "z":  87.58289130579666
+                                                               },
+                                                  "error":  {
+                                                                "code":  "NO_SUPPORT",
+                                                                "message":  "çæ è
+                                                                                 ä¸æ²¡æå¯é
+                                                                                          ä¸æ ¼æ¯æã"
+                                                            },
+                                                  "completion_scope":  "excavation_batch",
+                                                  "pickupVerified":  false,
+                                                  "sequence":  {
+                                                                   "pattern":  "front_slice_serpentine",
+                                                                   "entrySide":  "north",
+                                                                   "widthStart":  "min",
+                                                                   "cursor":  0,
+                                                                   "total":  6,
+                                                                   "slices":  1,
+                                                                   "nextTarget":  {
+                                                                                      "x":  -3,
+                                                                                      "y":  -55,
+                                                                                      "z":  89
+                                                                                  }
+                                                               },
+                                                  "targetHistory":  [
+
+                                                                    ]
                                               },
                                      "error":  null
                                  },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_4",
-                      "tool":  "find_block",
-                      "arguments":  {
-                                        "block_name":  "iron_ore",
-                                        "radius":  16,
-                                        "max_results":  16
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "find_block",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  9,
-                                                                                      "y":  -59,
-                                                                                      "z":  87
-                                                                                  },
-                                                                     "distance":  2.2351473289078894,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
+                      "before":  {
+                                     "timestamp":  1796196305136,
+                                     "availability":  {
+                                                          "player":  "available",
+                                                          "inventory":  "available",
+                                                          "nearbyEntities":  "available",
+                                                          "nearbyBlocks":  "available"
+                                                      },
+                                     "player":  {
+                                                    "position":  {
+                                                                     "x":  -2.4996561365123293,
+                                                                     "y":  -60,
+                                                                     "z":  87.58289130579666
                                                                  },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -60,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "distance":  2.761765878511369,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -59,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "distance":  2.9372352251240748,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -59,
-                                                                                      "z":  87
-                                                                                  },
-                                                                     "distance":  3.0851806305040728,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -58,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "distance":  3.4098901401232373,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  11,
-                                                                                      "y":  -60,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "distance":  3.7616228822973614,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  11,
-                                                                                      "y":  -59,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "distance":  3.8922752611580687,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  11,
-                                                                                      "y":  -59,
-                                                                                      "z":  87
-                                                                                  },
-                                                                     "distance":  4.005096186579162,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  11,
-                                                                                      "y":  -59,
-                                                                                      "z":  85
-                                                                                  },
-                                                                     "distance":  4.032222458334272,
-                                                                     "visible":  false,
-                                                                     "diggable":  true
-                                                                 },
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  12,
-                                                                                      "y":  -59,
-                                                                                      "z":  85
-                                                                                  },
-                                                                     "distance":  4.978079337898174,
-                                                                     "visible":  false,
-                                                                     "diggable":  false
+                                                    "health":  20,
+                                                    "food":  20,
+                                                    "experienceLevel":  0,
+                                                    "dimension":  "overworld",
+                                                    "alive":  true,
+                                                    "movement":  {
+                                                                     "active":  false,
+                                                                     "type":  null,
+                                                                     "taskId":  null
                                                                  }
-                                                             ],
-                                                  "truncated":  false
-                                              },
-                                     "error":  null
+                                                },
+                                     "inventory":  [
+                                                       {
+                                                           "name":  "raw_iron",
+                                                           "count":  48,
+                                                           "slot":  9
+                                                       },
+                                                       {
+                                                           "name":  "diamond_pickaxe",
+                                                           "count":  1,
+                                                           "slot":  10
+                                                       },
+                                                       {
+                                                           "name":  "spruce_log",
+                                                           "count":  6,
+                                                           "slot":  11
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  25,
+                                                           "slot":  12
+                                                       },
+                                                       {
+                                                           "name":  "spruce_sapling",
+                                                           "count":  1,
+                                                           "slot":  13
+                                                       },
+                                                       {
+                                                           "name":  "netherite_axe",
+                                                           "count":  1,
+                                                           "slot":  36
+                                                       },
+                                                       {
+                                                           "name":  "birch_log",
+                                                           "count":  13,
+                                                           "slot":  37
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  38
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  39
+                                                       },
+                                                       {
+                                                           "name":  "dirt",
+                                                           "count":  5,
+                                                           "slot":  40
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  41
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  42
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  43
+                                                       },
+                                                       {
+                                                           "name":  "cobblestone",
+                                                           "count":  64,
+                                                           "slot":  44
+                                                       }
+                                                   ]
                                  },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_5",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  9,
-                                                         "y":  -59,
-                                                         "z":  87
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_6",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  10,
-                                                         "y":  -60,
-                                                         "z":  86
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_7",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  10,
-                                                         "y":  -59,
-                                                         "z":  86
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -58,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "visible":  false
-                                                                 }
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_8",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  10,
-                                                         "y":  -59,
-                                                         "z":  87
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_9",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  10,
-                                                         "y":  -58,
-                                                         "z":  86
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-                                                                 {
-                                                                     "name":  "iron_ore",
-                                                                     "position":  {
-                                                                                      "x":  10,
-                                                                                      "y":  -58,
-                                                                                      "z":  86
-                                                                                  },
-                                                                     "visible":  false
-                                                                 }
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_10",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  11,
-                                                         "y":  -60,
-                                                         "z":  86
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_11",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  11,
-                                                         "y":  -59,
-                                                         "z":  86
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "b0e89ac34a3647d7b5ebc6e1bf0eb1e6_12",
-                      "tool":  "inspect_vein",
-                      "arguments":  {
-                                        "position":  {
-                                                         "x":  11,
-                                                         "y":  -59,
-                                                         "z":  87
-                                                     },
-                                        "block_name":  "iron_ore"
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_vein",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "blocks":  [
-
-                                                             ],
-                                                  "scanned":  7,
-                                                  "source":  "exposed_neighbors"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
                       "after":  null
                   }
               ],
-    "calls":  12,
-    "created_at":  1796031928.784555,
-    "updated_at":  1796031929.7929263
+    "calls":  3,
+    "created_at":  1796196304.8995037,
+    "updated_at":  1796196305.1895657
 }

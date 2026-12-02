@@ -81,6 +81,7 @@ function lineBlocks(bot, target) {
 }
 
 function registerMining(registry) {
+  require('./tree')(registry);
   require('./excavation')(registry, { digBlock });
   require('./vein')(registry, { digBlock });
   require('./sources')(registry);

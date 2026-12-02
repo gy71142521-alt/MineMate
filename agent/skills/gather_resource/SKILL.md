@@ -83,7 +83,7 @@ Node 自动给出铁矿石/深层铁矿石等可能来源，只搜索已加载�
 
 - 没有资源或资源不足：返回 RESOURCE_NOT_FOUND/RESOURCE_INSUFFICIENT，保留真实数量和缺口。max_blocks 是尝试预算，不是目标一定能完成的保证。
 - 掉落物可能延迟生成：只有 ITEM_ENTITY_MISSING 可最多重查 5 次，间隔 0.25 秒。已自动入包则跳过 collect_item；拾取结果不确定后停止，不继续破坏其它方块。
-- 背包满：collect_item 返回 INVENTORY_FULL 后结束。当前没有挖掘前的完整容量预检，已挖的掉落物可能留在现场，不会为腾空间自动丢弃物品。
+- 背包满：collect_item明确返回INVENTORY_FULL时，共享执行器调用LLM按真实背包和当前目标选择丢弃项，再继续原拾取；最多3轮、每轮4次丢弃，无价值白名单。模型不可用/无法选择/预算不足时失败，uncertain不恢复。没有完整挖前容量预检，失败后掉落物可能留在现场，见docs/inventory-management.md。
 - 注册表 drops 只是可能来源，附魔/模组/数据包可能改变掉落。未知规则停止并反馈，精准采集等造成预期物品没有入包时不宣称成功。
 - 不全世界扫描、不挖墙、不自动探索路点、不攻击、不放置；每轮目标范围最大 16 格，采集并移动后会以当前位置重新划定范围，因此仍受有限候选和预算约束。
 - 来源或方块候选经过截断时通过 sources_truncated/candidates_truncated 标记，coverage_complete=false，不声称已搜遍范围。

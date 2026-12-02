@@ -36,6 +36,8 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
         for name in ("inspect_mining_route", "mine_route_block", "mine_vein_block"):
             replacements[name] = "mine_vein"
         preferences["mine_block"] = ("mine_vein", "矿石/矿脉采集优先 execute_skill(skill=mine_vein)；木材、沙子等使用 gather_resource。此工具仅供玩家明确指定坐标的单块操作。")
+    if "chop_tree" in names:
+        preferences["mine_block"] = ("chop_tree", "砍一棵树/砍掉指定树优先execute_skill(skill=chop_tree)，不要拆成逐格砍和搭柱；矿脉用mine_vein，按数量收集原木/沙子用gather_resource。本工具保留明确坐标的单块操作。")
     visible = []
     for original in node_tools:
         definition = deepcopy(original)
@@ -126,7 +128,7 @@ def execute_skill_tool(skill_definitions: list[dict]) -> dict:
         "type": "function",
         "function": {
             "name": "execute_skill",
-            "description": "优先入口：搜索、采集、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。缺材料或设施时按真实结果补前置步骤，再调用 Skill；不要绕回同名 Node 工具。可用 Skill：" + details,
+            "description": "优先入口：搜索、采集、砍树、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。缺材料或设施时按真实结果补前置步骤，再调用 Skill；不要绕回同名 Node 工具。可用 Skill：" + details,
             "parameters": {
                 "type": "object",
                 "properties": {

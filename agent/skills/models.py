@@ -11,6 +11,7 @@ class SkillParameters(StrictModel):
 
 
 class SkillRequest(ExecutionRequest):
+    goal: str = Field(default="", max_length=2000)
     timeout_seconds: float = Field(default=300, gt=0, le=1800)
     skill: str = Field(pattern=r"^[a-z][a-z0-9_]{0,63}$")
     arguments: dict[str, Any] = Field(default_factory=dict)

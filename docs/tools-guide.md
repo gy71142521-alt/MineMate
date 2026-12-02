@@ -138,6 +138,8 @@
 
 复杂矿区优先使用 Python [mine_vein Skill](../agent/skills/mine_vein/SKILL.md)。默认region：从已加载矿石识别有界包围盒，先清障准确进入最近或指定entry_position，再固定切片挖掘；whole_vein最后统一拾取，quantity分段拾取，回收自身垫块并独立复查。quantity达到背包总数就停；whole_vein核验完整识别区域清空与入包数量。旧六邻接方式为strategy=adjacent，不搭块。通道、填充和拾取共享清障预算，跳搭默认300ms；不打开全局canDig。正常岩石开路不回填，不能识别人工石头；在授权矿区操作，失败保留未回收垫块位置。
 
+整棵单列直树干目标优先[chop_tree Skill](../agent/skills/chop_tree/SKILL.md)：新增只读`inspect_tree`识别运行时树种、最低树根、完整高度、原土壤，拒绝分叉/2×2。进入树根和上砍、每轮3格原木跳搭、回收至土壤均复用已有工具；实际原木入包才允许搭柱，最终核验库存净增、原列清空和土壤保留。参数/脚本见技能说明；`inspect_tree`的height模式支持砍后的固定列复查。按数量收集原木仍走gather_resource。
+
 ## 6. 放置与建造：2 个
 
 | 工具 | 参数示例 | 能做什么 | 范围与限制 |
@@ -156,16 +158,22 @@
 | `collect_item` | `{"item_name":"raw_iron","radius":8}` | 接近并拾取指定名称的有效掉落物，核对背包增量 | radius 可选 1～8、默认 8；可选 entity_id 精确指定实体；无数量参数。先用 `nearby_entities.itemName` 确认真实名称；指定 entity_id 但名称不符会返回 `ITEM_MISMATCH`。接近后最多等待约 5 秒确认背包增量；未确认返回 uncertain，不要反复重试 |
 | `equip_item` | `{"item_name":"diamond_sword","destination":"hand"}` | 将指定物品装备到目标位置并验证名称 | destination 必填，可选 hand、off-hand、head、torso、legs、feet |
 | `consume_item` | `{"item_name":"enchanted_golden_apple"}` | 装备并食用当前支持的食物、牛奶或蜂蜜，核对物品减少 | 一次消费操作，不支持按数量连续进食；未确认数量下降返回 uncertain |
-| `drop_item` | `{"item_name":"oak_planks","count":4}` | 丢弃明确名称和数量的物品，核对背包减少量 | count 必填整数 1～16；允许任何物品种类及丢完最后一件，不判断贵重程度 |
+| `drop_item` | `{"item_name":"oak_planks","count":4}` | 按名称数量丢弃，核对背包减少量；玩家要求或拾取满包后由模型择物 | count 必填整数 1～16；允许任何物品及最后一件，无价值白名单；较多数分批 |
 | `use_item` | `{"item_name":"shears","entity_id":42}` | 食物/牛奶/蜂蜜转入消费流程，或短暂举盾、对指定羊使用剪刀 | 不是通用右键工具；剪刀要求有效羊实体在 3 格内；盾牌举约 0.5 秒 |
 
-拾取默认选择范围内最近的指定名称掉落物；目标初始位置用于本次靠近，不是持续追踪任意移动掉落物。最多观察约 10 秒；实体消失但没有背包增量时返回 uncertain。它不能从箱子拿物品，箱子取物应使用 `transfer_item`。
+拾取默认选择范围内最近的指定名称掉落物，锁定同一实体ID；开始时重新读取坐标并转向，目标移动超过0.75格时更新原导航。总观察约5秒，不无限追踪或自动换成另一实体。实体消失但没有背包增量时返回uncertain。它不能从箱子拿物品，箱子取物应使用`transfer_item`。
 
 普通食物在饥饿值满时会被拒绝；金苹果、附魔金苹果允许满饥饿食用。当前不提供通用药水、弓、钓鱼竿、水桶等使用适配器。
 
 举盾和剪羊目前返回 uncertain：发送动作或观察到 metadata 改变，不足以确认防御状态或剪羊最终收益。equip_item 验证装备名称，不验证后续攻击、护甲效果或特定附魔。
 
 按名称操作不等于按槽位或附魔选择。同名但耐久、附魔不同的多件物品，当前接口不能可靠表达“只用这把附魔剑”“只丢最旧的一个”；查询得到的槽位不能直接作为这些工具的选择参数。
+
+满包拾取的模型取舍、原Skill恢复流程、预算、取消与游戏测试见[背包管理说明](inventory-management.md)。只在真实INVENTORY_FULL后恢复，不会因合成等操作的不确定结果自动丢东西。
+
+`drop_item.if_full_for`是可选的自动腾空间条件：填写待拾取物品名，有接收空间时跳过并返回`skipped=space_available`。玩家明确要求丢弃时省略，仍按名称数量执行。
+
+递给玩家增加`recipient`，例如`{"item_name":"diamond","count":1,"recipient":"Steve"}`；先转向4.5格内的真实玩家，再等一帧发送朝向后丢。`deliveryConfirmed=false`不代表对方已拾取。满包不能同时填recipient；可附真实`pickup_entity_id`，水平朝远离拾取路线且较开阔方向丢，在同一工具锁内恢复原yaw/pitch。随后collect_item重新读取坐标和转向，物品移动时有界更新导航。
 
 ## 8. 实体查找与战斗：2 个
 
@@ -357,7 +365,7 @@ Python `smelt_item` Skill 当前只启动熔炼：新增原料 1～64，优先�
 | ITEM_ENTITY_MISSING | 地面上没有指定掉落物实体，可能已被自动拾取 | 先 inspect_inventory 核对背包，不重复挖同一位置；精确数量用 gather_resource |
 | PROTECTED_BLOCK / FORBIDDEN_TARGET | 当前基础工具拒绝该目标 | 查看挖掘/攻击支持列表，Planning 不能绕过工具规则 |
 | OCCUPIED / ENTITY_COLLISION | 放置位置已有方块或可能碰到实体 | 查目标与站位；需要挖掘时使用正确挖掘工具 |
-| INVENTORY_FULL / NO_SPACE | 没有可接收物品的槽位或堆叠空间 | 由玩家整理，或明确调用受支持的存放/丢弃工具 |
+| INVENTORY_FULL / NO_SPACE | 没有可接收物品的槽位或堆叠空间 | 拾取INVENTORY_FULL由模型按真实背包有界择物腾空间；其它容量错误仍需整理/存放，不盲重发 |
 | MATERIALS_MISSING / INSUFFICIENT_ITEMS | 原料、燃料或来源数量不足 | 查询背包与容器，再准备材料 |
 | NO_RECIPE | 当前版本或当前工作台条件下没有可用配方 | 查 inspect_recipe，确认工作台和版本 |
 | FURNACE_BUSY | start 检测到炉内已有物品 | 查 open_furnace，不自动追加或清炉 |

@@ -153,7 +153,7 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         return [name for name, _ in self.node.calls]
 
     async def test_registry_and_strict_parameters(self):
-        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein"])
+        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein", "chop_tree"])
         for args in ({"count": 0}, {"count": 257}, {"count": True}, {"count": "2"}, {"search_radius": 17},
                      {"max_blocks": 65}, {"resource": "\n"}, {"block_name": ""}, {"shell": "run"}):
             with self.subTest(args=args), self.assertRaises(LLMError):
@@ -390,7 +390,9 @@ const {createToolSystem}=require('./src/tools');
 const {createApiServer}=require('./src/httpServer');
 const bot=new EventEmitter(), blocks=new Map(), inventory=[];
 for(const x of [6,8]) {const p=new Vec3(x,64,0);blocks.set(p.toString(),{name:'oak_log',position:p,hardness:1,canHarvest:()=>true});}
-bot.entity={id:1,position:new Vec3(0,64,0)};bot.entities={};bot.isAlive=true;
+bot.entity={id:1,position:new Vec3(0,64,0),eyeHeight:1.62,yaw:0,pitch:0};bot.entities={};bot.isAlive=true;
+bot.look=async(yaw,pitch)=>{bot.entity.yaw=yaw;bot.entity.pitch=pitch;};
+bot.lookAt=async point=>{const d=point.minus(bot.entity.position.offset(0,bot.entity.eyeHeight,0));await bot.look(Math.atan2(-d.x,-d.z),Math.atan2(d.y,Math.hypot(d.x,d.z)));};
 bot.game={dimension:'overworld',minY:-64,height:384};bot.registry=require('minecraft-data')('1.21.4');
 bot.inventory={items:()=>inventory,emptySlotCount:()=>30};
 bot.findBlocks=({matching,maxDistance,count})=>[...blocks.values()].filter(b=>bot.registry.blocksByName[b.name].id===matching&&b.position.distanceTo(bot.entity.position)<=maxDistance).map(b=>b.position).slice(0,count);

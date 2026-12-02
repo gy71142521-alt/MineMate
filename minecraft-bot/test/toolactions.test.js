@@ -5,7 +5,7 @@ const { Vec3 } = require('vec3');
 const { createToolSystem } = require('../src/tools');
 function fixture({ movement: suppliedMovement } = {}) {
   const bot = new EventEmitter(), blocks = new Map(), inventory = [];
-  bot.entity = { id: 1, isValid: true, position: new Vec3(0, 64, 0), height: 1.8 };
+  bot.entity = { id: 1, isValid: true, position: new Vec3(0, 64, 0), height: 1.8, eyeHeight: 1.62, yaw: 0, pitch: 0 };
   bot.entities = { 1: bot.entity };
   bot.isAlive = true; bot.health = 20; bot.food = 15; bot.game = { minY: -64, height: 384 };
   bot.inventory = { items: () => inventory.filter((item) => item.count > 0), emptySlotCount: () => 20 };
@@ -15,6 +15,12 @@ function fixture({ movement: suppliedMovement } = {}) {
   bot.unequip = async () => { bot.heldItem = null; };
   bot.canDigBlock = () => true; bot.canSeeBlock = () => true; bot.stopDigging = () => {};
   bot.clearControlStates = () => {};
+  bot.waitForTicks = async () => {};
+  bot.look = async (yaw, pitch) => { bot.entity.yaw = yaw; bot.entity.pitch = pitch; };
+  bot.lookAt = async point => {
+    const delta = point.minus(bot.entity.position.offset(0, bot.entity.eyeHeight, 0));
+    await bot.look(Math.atan2(-delta.x, -delta.z), Math.atan2(delta.y, Math.hypot(delta.x, delta.z)));
+  };
   bot.dig = async (block) => blocks.delete(block.position.toString());
   bot.placeBlock = async (reference, face) => { setBlock(bot.heldItem.name, reference.position.plus(face)); };
   bot.pathfinder = { goal: null, setGoal(goal) { this.goal = goal; } };
@@ -130,6 +136,176 @@ test('指定实体名称不匹配时报告实际物品，不假装范围内没�
   const result = await f.run('collect_item', { item_name: 'cobblestone', entity_id: 2 });
   assert.equal(result.error.code, 'ITEM_MISMATCH');
   assert.match(result.error.message, /stone/);
+});
+
+test('满背包在拾取副作用前拒绝，按指定丢弃腾空后原实体可以拾取', async () => {
+  const f = fixture();
+  f.addItem('dirt', 32);
+  f.bot.inventory.emptySlotCount = () => f.bot.inventory.items().some((item) => item.name === 'dirt') ? 0 : 1;
+  f.bot.entities[2] = { id: 2, isValid: true, position: new Vec3(1, 64, 0), getDroppedItem: () => ({ name: 'stone' }) };
+  const collect = { item_name: 'stone', entity_id: 2 };
+  assert.equal((await f.run('collect_item', collect)).error.code, 'INVENTORY_FULL');
+  assert.equal(f.bot.pathfinder.goal, null);
+  assert.equal(f.inventory[0].count, 32); // Node不按硬编码价值自行丢弃。
+  f.bot.toss = async (type, metadata, amount) => { f.inventory.find((item) => item.type === type).count -= amount; };
+  await f.run('drop_item', { item_name: 'dirt', count: 16 });
+  await f.run('drop_item', { item_name: 'dirt', count: 16 });
+  const pending = f.run('collect_item', collect);
+  f.addItem('stone');
+  const result = await pending;
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.collected, 1);
+  assert.equal(f.bot.pathfinder.goal, null);
+});
+
+test('条件腾空间在已有空位或可堆叠时跳过，玩家明确丢弃仍正常执行', async () => {
+  const f = fixture();
+  const dirt = f.addItem('dirt', 32);
+  let tossed = 0;
+  f.bot.toss = async (type, metadata, amount) => { tossed++; dirt.count -= amount; };
+  const args = { item_name: 'dirt', count: 16, if_full_for: 'stone' };
+  assert.equal((await f.run('drop_item', args)).data.skipped, 'space_available');
+  assert.equal(tossed, 0);
+  f.bot.inventory.emptySlotCount = () => 0;
+  f.addItem('stone', 63);
+  assert.equal((await f.run('drop_item', args)).data.dropped, 0);
+  assert.equal(tossed, 0);
+  assert.equal((await f.run('drop_item', { item_name: 'dirt', count: 16 })).data.dropped, 16);
+  assert.equal(tossed, 1);
+});
+
+test('递给玩家先发送朝向再丢出，不把丢出当成玩家已收到', async () => {
+  const f = fixture(), steps = [];
+  f.addItem('diamond');
+  f.bot.entity.pitch = 1.5;
+  f.bot.entities[2] = { id: 2, username: 'ArmothRain', type: 'player', isValid: true, position: new Vec3(2, 64, 0) };
+  const look = f.bot.look;
+  let sentYaw, sentPitch;
+  f.bot.look = async (yaw, pitch, force) => { assert.equal(force, true); steps.push('look'); await look(yaw, pitch); };
+  f.bot.waitForTicks = async n => { assert.equal(n, 1); steps.push('sent'); sentYaw = f.bot.entity.yaw; sentPitch = f.bot.entity.pitch; };
+  f.bot.toss = async () => {
+    steps.push('toss');
+    assert.ok(Math.abs(sentYaw + Math.PI / 2) < 0.001);
+    assert.ok(sentPitch <= Math.PI / 18 && sentPitch >= -Math.PI / 9);
+    f.inventory[0].count--;
+  };
+  const result = await f.run('drop_item', { item_name: 'diamond', count: 1, recipient: 'ArmothRain' });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.recipient, 'ArmothRain');
+  assert.equal(result.data.deliveryConfirmed, false);
+  assert.deepEqual(steps, ['look', 'sent', 'toss']);
+  assert.equal(f.bot.entity.yaw, -Math.PI / 2);
+});
+
+test('满包时朝远离真实拾取目标的方向水平丢弃，结算后恢复原朝向且不移动', async () => {
+  const f = fixture(), original = f.bot.entity.position.clone();
+  f.addItem('dirt', 16);
+  f.bot.inventory.emptySlotCount = () => 0;
+  f.bot.entity.yaw = 0.7; f.bot.entity.pitch = 1.5;
+  f.bot.entities[2] = { id: 2, isValid: true, position: new Vec3(2, 64, 0), getDroppedItem: () => ({ name: 'stone' }) };
+  f.bot.toss = async () => {
+    assert.equal(f.bot.entity.pitch, 0);
+    assert.ok(Math.abs(f.bot.entity.yaw - Math.PI / 2) < 0.001);
+    f.inventory[0].count = 0;
+  };
+  const result = await f.run('drop_item', { item_name: 'dirt', count: 16, if_full_for: 'stone', pickup_entity_id: 2 });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.aim.pickupEntityId, 2);
+  assert.equal(result.data.orientationRestored, true);
+  assert.equal(f.bot.entity.yaw, 0.7); assert.equal(f.bot.entity.pitch, 1.5);
+  assert.deepEqual(f.bot.entity.position, original);
+});
+
+test('满包抛出避开已加载的贴脸实心方块，仅读取有限环境', async () => {
+  const f = fixture();
+  f.addItem('dirt', 16); f.bot.inventory.emptySlotCount = () => 0;
+  f.bot.entities[2] = { id: 2, isValid: true, position: new Vec3(2, 64, 0), getDroppedItem: () => ({ name: 'stone' }) };
+  const blockAt = f.bot.blockAt;
+  let reads = 0;
+  f.bot.blockAt = p => { reads++; return p.x < -0.4 ? { boundingBox: 'block' } : blockAt(p); };
+  f.bot.toss = async () => { f.inventory[0].count = 0; };
+  const result = await f.run('drop_item', { item_name: 'dirt', count: 16, if_full_for: 'stone' });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.aim.clearance, 2.5);
+  assert.notEqual(result.data.aim.yaw, Math.PI / 2);
+  assert.ok(reads <= 40);
+  assert.equal(f.blocks.size, 0);
+});
+
+test('玩家不存在、过远、转向时走开以及模式冲突都不会先丢物品', async () => {
+  const f = fixture(); f.addItem('diamond');
+  const args = { item_name: 'diamond', count: 1, recipient: 'Steve' };
+  assert.equal((await f.run('drop_item', args)).error.code, 'PLAYER_NOT_FOUND');
+  const player = { id: 2, username: 'Steve', type: 'player', isValid: true, position: new Vec3(8, 64, 0) };
+  f.bot.entities[2] = player;
+  assert.equal((await f.run('drop_item', args)).error.code, 'OUT_OF_RANGE');
+  player.position.x = 2;
+  f.bot.waitForTicks = async () => { player.position.x = 3; };
+  assert.equal((await f.run('drop_item', args)).error.code, 'PLAYER_MOVED');
+  assert.equal((await f.run('drop_item', { ...args, if_full_for: 'stone' })).error.code, 'INVALID_ARGUMENT');
+  assert.equal((await f.run('drop_item', { item_name: 'diamond', count: 1, pickup_entity_id: 2 })).error.code, 'INVALID_ARGUMENT');
+  assert.equal(f.inventory[0].count, 1);
+});
+
+test('满包丢弃在等待朝向发包时取消，不能迟到丢弃或恢复旧朝向', async () => {
+  const f = fixture(); f.addItem('dirt', 16); f.bot.inventory.emptySlotCount = () => 0;
+  let tickReady, entered;
+  const turning = new Promise(resolve => { entered = resolve; });
+  f.bot.waitForTicks = () => { entered(); return new Promise(resolve => { tickReady = resolve; }); };
+  let looks = 0, tosses = 0;
+  const look = f.bot.look;
+  f.bot.look = async (...args) => { looks++; await look(...args); };
+  f.bot.toss = async () => { tosses++; };
+  const pending = f.run('drop_item', { item_name: 'dirt', count: 16, if_full_for: 'stone' });
+  await turning;
+  f.tools.cancel('Steve');
+  assert.equal((await pending).error.code, 'CANCELLED');
+  assert.equal((await f.run('drop_item', { item_name: 'dirt', count: 1 })).error.code, 'BUSY');
+  tickReady(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(looks, 1); assert.equal(tosses, 0);
+  assert.equal(f.inventory[0].count, 16);
+});
+
+test('丢弃异常也先在同一锁内恢复原朝向，不重发丢弃', async () => {
+  const f = fixture(); f.addItem('dirt', 16); f.bot.inventory.emptySlotCount = () => 0;
+  f.bot.entity.yaw = 0.7; f.bot.entity.pitch = 1.5;
+  let calls = 0;
+  f.bot.toss = async () => { calls++; throw new Error('controlled failure'); };
+  const result = await f.run('drop_item', { item_name: 'dirt', count: 16, if_full_for: 'stone' });
+  assert.equal(result.error.code, 'EXECUTION_FAILED');
+  assert.equal(calls, 1);
+  assert.equal(f.bot.entity.yaw, 0.7); assert.equal(f.bot.entity.pitch, 1.5);
+});
+
+test('拾取转向期间自动入包仍能核验；掉落物移动后重新朝向并更新导航', async () => {
+  const f = fixture(), goals = [], points = [];
+  const entity = { id: 2, isValid: true, position: new Vec3(1.9, 64, 0.9), getDroppedItem: () => ({ name: 'stone' }) };
+  f.bot.entities[2] = entity;
+  const lookAt = f.bot.lookAt;
+  f.bot.lookAt = async (point, force) => { points.push(point.clone()); assert.equal(force, true); await lookAt(point); };
+  f.bot.pathfinder.setGoal = goal => { f.bot.pathfinder.goal = goal; if (goal) goals.push(goal); };
+  const pending = f.run('collect_item', { item_name: 'stone', entity_id: 2 });
+  const moveTimer = setTimeout(() => { entity.position.x = 3; }, 30);
+  const pickupTimer = setTimeout(() => f.addItem('stone'), 260);
+  try {
+    const result = await pending;
+    assert.equal(result.data.status, 'completed');
+    assert.deepEqual(goals.map(goal => goal.x), [1, 3]);
+    assert.equal(points.length, 2); assert.equal(points[1].x, 3);
+    assert.equal(f.bot.pathfinder.goal, null);
+  } finally { clearTimeout(moveTimer); clearTimeout(pickupTimer); }
+});
+
+test('拾取静止的非整数坐标实体不会因GoalNear取整不断重规划', async () => {
+  const f = fixture(), goals = [];
+  f.bot.entities[2] = { id: 2, isValid: true, position: new Vec3(1.9, 64, 0.9), getDroppedItem: () => ({ name: 'stone' }) };
+  f.bot.pathfinder.setGoal = goal => { f.bot.pathfinder.goal = goal; if (goal) goals.push(goal); };
+  const pending = f.run('collect_item', { item_name: 'stone', entity_id: 2 });
+  const timer = setTimeout(() => f.addItem('stone'), 450);
+  try {
+    assert.equal((await pending).data.status, 'completed');
+    assert.equal(goals.length, 1);
+  } finally { clearTimeout(timer); }
 });
 
 test('脚边下方的方块会被拒绝挖掘，避免制造无法拾取的坑', async () => {
