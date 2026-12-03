@@ -18,6 +18,8 @@ Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持�
 
 工具目录以 Node 运行时 `GET /api/tools` 为准，Python Skill 目录通过 `GET /api/agent/skills` 查询。
 
+容器管理第一步已实现[登记与分类](docs/container-management.md)：`register_containers`支持scan重新观察、list查看历史、assign指定用途；双箱去重，按非空槽位严格超过50%分类。只记忆位置和用途，不搬运或重排。重启两端后说“记住附近箱子分别存放什么”，或运行`.\scripts\test-container-registration.ps1 -Player ArmothRain -Action scan`。记录在`data/minemate-containers.sqlite3`；换存档请更换Python的`CONTAINER_WORLD_ID`，不要用LAN端口区分世界。自动化与实际Minecraft验收分别记录。
+
 物品和方块名称不再由 Python 维护静态别名。涉及资源的自然语言请求会先调用 Node.js 的 `resolve_resource`，从当前 Mineflayer 运行时 registry（包括已加载的模组内容）返回候选；候选不唯一时先澄清，复杂任务由 Planner/Executor 运行时处理，支持优先路由已注册 Skill。
 
 Planning 前置接口已补齐：移动终态、配方/交互站位查询、后台显式工具序列、熔炼续接、整任务租约和执行回执。新增接口、请求示例和游戏验收见 [Task 007 前置衔接说明](docs/tasks/task007-preparation.md)。当前尚未接入 LLM 自动计划生成或重新规划；原自然语言消息接口保持 Task 006 行为。

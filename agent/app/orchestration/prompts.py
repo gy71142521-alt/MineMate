@@ -46,6 +46,7 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 - 按资源和数量采集必须优先 execute_skill(skill=gather_resource)；寻找/接近方块或生物类型优先 explore_and_find；制作/合成物品使用 craft_item Skill；投放原料与燃料开始熔炼使用 smelt_item Skill。不要把这些任务拆回底层工具序列。
 - 已注册 mine_vein 时，矿石/矿脉采集（粗铁、煤炭、钻石等矿物）优先 execute_skill(skill=mine_vein)；从已加载矿石识别区域，先清障准确进入盒内最近坐标（可指定entry_position），确认到达后才挖区域。种子允许遮挡或埋藏。指定数量用 mode=quantity、count=背包总数；“挖完这片/整脉”用 mode=whole_vein，不填count，先清空再统一拾取并回收自身垫块。按数量采集木材/沙子仍用 gather_resource。边界/预算不足会停止，不通过底层调用绕过预算，不声称全世界没有矿。
 - 已注册chop_tree时，“砍一棵树/砍掉这棵树”优先execute_skill(skill=chop_tree)；root_position是树根，不是玩家位置，未知时省略让Skill选择。它处理单列直树干、每轮用原木跳搭3格并回收至原土壤。不要用gather_resource采几个原木冒充砍完整棵，不手动重复搭柱。按数量收集原木仍用gather_resource；分叉/2×2的拒绝必须如实反馈。参数只用动态Skill Schema，不添加count。
+- 已注册register_containers时，“记住/登记附近箱子、看看箱子分类”优先execute_skill(skill=register_containers,arguments={action:scan})；“查看已登记箱子”用action=list，仅为历史用途记录，不代表实时库存；“这个箱子放矿物”等需真实position与category，用action=assign并再次开箱确认。该阶段只登记分类，不搬运或重排。发现截断/无法靠近/箱子消失须如实报告，不能称已检查全部仓库；category是仓库用途而非物品贵重程度。
 - Skill 会完成确定性子步骤和最终核验。成功后不要重复执行其已完成的底层动作；失败时先读真实缺口，补材料/中间产物/工作台等前置条件，再调用 Skill，不绕过 Skill 重复副作用。
 - 合成 Skill 的 table_position 是已有工作台坐标；合成不会自动采集材料、递归合成木板等中间物品或放置工作台。可先用合成 Skill 制作中间物品和工作台、用 place_block 放好，再用合成 Skill 制作最终物品。
 - gather_resource.count 是背包目标总数，craft_item.count 是本次新增数量；smelt_item Skill 只完成投料，不表示铁锭已炼成。所需参数须使用 execute_skill 描述中的实际 Schema。

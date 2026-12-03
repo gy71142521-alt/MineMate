@@ -1,4 +1,5 @@
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -45,6 +46,8 @@ class Settings:
     task_max_same_error: int = 2
     task_max_replans: int = 3
     task_max_text_only: int = 2
+    container_world_id: str = "local-lan"
+    container_db_path: str = str(Path(__file__).resolve().parents[2] / "data" / "minemate-containers.sqlite3")
 
 
 def load_settings(env: dict[str, str] | None = None) -> Settings:
@@ -108,6 +111,12 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     memory_db_path = values.get("MEMORY_DB_PATH", "").strip() or default_memory_db
     if not memory_db_path or "\x00" in memory_db_path:
         raise ValueError("MEMORY_DB_PATH 不能为空且不能包含空字符。")
+    container_world_id = values.get("CONTAINER_WORLD_ID", "local-lan").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", container_world_id):
+        raise ValueError("CONTAINER_WORLD_ID 必须是1-64位字母、数字、下划线或连字符。")
+    container_db_path = values.get("CONTAINER_DB_PATH", "").strip() or str(Path(__file__).resolve().parents[2] / "data" / "minemate-containers.sqlite3")
+    if "\x00" in container_db_path:
+        raise ValueError("CONTAINER_DB_PATH 不能包含空字符。")
 
     def bounded_ratio(name: str, default: float) -> float:
         try:
@@ -148,6 +157,7 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         tool_llm_max_tokens=bounded_int("TOOL_LLM_MAX_TOKENS", 2048, 8192),
         memory_enabled=memory_enabled == "true",
         memory_db_path=memory_db_path,
+        container_world_id=container_world_id, container_db_path=container_db_path,
         memory_context_window=bounded_int_range("MEMORY_CONTEXT_WINDOW", 32768, 1024, 1_000_000),
         memory_compaction_threshold=bounded_ratio("MEMORY_COMPACTION_THRESHOLD", 0.75),
         memory_retain_turns=bounded_int_range("MEMORY_RETAIN_TURNS", 6, 1, 64),

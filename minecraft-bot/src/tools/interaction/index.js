@@ -9,11 +9,23 @@ async function interact(ctx, p, type, use) {
   return withWindow(ctx, () => adapter.open(ctx.bot, block), (window) => use(window, adapter, block));
 }
 function registerInteraction(registry) {
+  require('./containers').registerContainers(registry);
   for (const type of ['workbench', 'furnace', 'container']) {
     registry.register({ name: `open_${type}`, description: `打开并检查 ${type} 窗口后关闭；只返回可序列化快照，不保留窗口句柄。`, parameters: object({
       position: describe(position, `要打开的 ${type} 方块整数坐标 {x,y,z}。`),
     }),
-      execute: (ctx, a) => interact(ctx, a.position, type, (window, adapter) => state('completed', adapter.inspect(window))) });
+      execute: (ctx, a) => {
+        if (type === 'container') ensure(ctx.bot.canSeeBlock(blockAt(ctx, a.position)), 'NO_LINE_OF_SIGHT', '看不到容器，请重新选择交互站位。');
+        return interact(ctx, a.position, type, (window, adapter, block) => {
+          if (type === 'container') {
+            const current = ctx.bot.blockAt(block.position);
+            const { containerIdentity } = require('./containers');
+            ensure(current?.name === block.name && containerIdentity(ctx.bot, current).containerId === containerIdentity(ctx.bot, block).containerId,
+              'CONTAINER_CHANGED', '开箱期间容器发生变化。');
+          }
+          return state('completed', adapter.inspect(window, ctx, block));
+        });
+      } });
   }
   registry.register({ name: 'interact_block', description: '交互明确指定的门、按钮或拉杆；功能方块使用独立窗口工具。', parameters: object({
       position: describe(position, '要交互的门、按钮或拉杆整数坐标 {x,y,z}。'),

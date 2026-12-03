@@ -162,6 +162,10 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 
 ## 12. 记忆与上下文（Memory）
 
+- 容器结构化记忆独立于对话事件摘要：`agent/app/containers/store.py`保存世界命名空间/维度/规范容器ID、既定/手动用途与观察摘要，不把历史库存当实时事实；CONTAINER_WORLD_ID由配置指定，LAN不能可靠识别存档，换存档须更换。默认data/minemate-containers.sqlite3，单世界/维度最多256条，不提交数据库。
+- 第一阶段register_containers在同名Skill目录，复用原TaskManager/租约/导航/开箱，scan重新观察、list仅历史、assign设置用途；不搬运/丢弃/重排/自动监控。Node interaction/classification.js是仓库分类规则唯一实现，明确分类先于runtime属性，以非空槽位严格>50%判主类，否则mixed，空箱unclassified。手动用途优先；用途与当前内容推断分离，不因取空自动丢用途。
+- Node inspect_containers只读已加载位置，半径≤16、逻辑容器≤16，双箱按相配facing/type状态归一，边界未知不伪造单箱；open_container保留旧items字段并追加容量/身份/分类，读取后关闭窗口。未扫描到不等于消失，须已加载直接复查才标missing，未知为unavailable，结构变更旧ID为replaced。不追踪搬家；未知结果不重发。改动运行全部旧测试和容器专项/真实HTTP物理模拟，Minecraft验收单独进行，见docs/container-management.md。
+
 - 会话事件日志是唯一真源：`turn/*`、`step/*`、`user/message`、`assistant/message`、`tool/call`、`tool/result` 与 `compaction/*` 仅追加；LLM 消息历史必须由 `Session.derive_messages()` 派生，禁止再维护第二份对话历史。
 - 每个玩家一个会话，按玩家串行化 turn；同一玩家不得同时存在两个进行中的 turn。`MessageHandler` 的 `PLAYER_BUSY` 与 `MemoryManager` 的锁共同保证这一点。
 - 系统提示、压缩摘要和最近历史进入模型可见 surface；当前世界快照与本地时间作为**不持久化**的临时上下文追加，不写入事件日志。

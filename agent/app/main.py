@@ -19,6 +19,7 @@ from .schemas import GotoRequest, MovementRequest
 from .intent import MessageRequest
 from .llm_client import LLMClient, LLMError
 from .inventory_policy import InventoryPolicy
+from .containers import ContainerStore
 from .memory import (
     AdaptiveSummarizer,
     MemoryConfig,
@@ -39,7 +40,8 @@ from skills.catalog import create_skill_registry
 settings = load_settings()
 logger = logging.getLogger("minemate.http")
 task_manager = TaskManager(ToolClient(settings))
-skill_registry = create_skill_registry()
+container_store = ContainerStore(settings.container_db_path)
+skill_registry = create_skill_registry(container_store, container_world_id=settings.container_world_id)
 # 所有后台 Skill 与显式工具任务共享执行槽和 Node 租约。
 skill_manager = SkillManager(skill_registry, task_manager)
 
@@ -59,6 +61,7 @@ async def lifespan(_app):
             logger.error("[Memory] 初始化失败，将在本轮禁用持久记忆：%s", type(error).__name__)
     yield
     await task_manager.close()
+    container_store.close()
     if memory_manager is not None:
         await memory_manager.close()
 

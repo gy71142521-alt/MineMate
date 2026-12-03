@@ -26,6 +26,7 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
     if "smelt_item" in names:
         replacements["smelt_item"] = "smelt_item"
     preferences = {
+        "inspect_containers": ("register_containers", "登记/记住附近箱子或查看用途记忆优先execute_skill(skill=register_containers)。本只读工具仅返回已加载容器位置，不提供库存或持久化。"),
         "mine_block": ("gather_resource", "仅用于挖掘玩家明确指定坐标的单个方块。按资源名称/数量采集必须优先 execute_skill(skill=gather_resource)，不要手动组合挖掘与拾取。"),
         "find_entity": ("explore_and_find", "按类型寻找/接近生物优先 execute_skill(skill=explore_and_find)；本工具保留用于战斗索敌和精确实体筛选。"),
         "furnace_add_input": ("smelt_item", "整体熔炼目标优先 execute_skill(skill=smelt_item)；本工具仅用于独立添加/补充指定熔炉的原料。"),
