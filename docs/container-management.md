@@ -73,6 +73,10 @@ HTTP仍使用已有`POST /api/agent/skills/execute`、执行记录轮询和取�
 
 游戏内请准备矿物占2/3槽、恰好50%混合、空箱和双箱，运行scan并核对；重启Python后list应保留；assign后再scan核对用途；拆除箱子再scan核对missing；尝试遮挡/不可达及停止。最后回归“你好”“状态”“跟随我”“停止”与现有采集Skill。自动化Mock、HTTP回环和物理模拟均不能代替真实Minecraft验收。
 
-新增实现：Node `interaction/classification.js`、`interaction/containers.js`，增强原open_container适配器；Python `app/containers/store.py`和`skills/register_containers/`。新旧工具/Skill接口继续保留；本阶段不实现入库、出库、自动监控和重排。
+新增实现：Node `interaction/classification.js`、`interaction/containers.js`，增强原open_container适配器；Python `app/containers/store.py`、`skills/register_containers/`和`skills/withdraw_items/`。新旧工具/Skill接口继续保留；本阶段不实现入库、自动监控和重排。出库使用`.\scripts\test-container-withdraw.ps1 -Player ArmothRain -Item 'iron_ingot=3;coal=20'`。
 
 本次自动化结果（2026-12-03）：Node全量255/255、Python全量428/428通过；最终进度摘要修改后容器专项17/17再次通过，PowerShell测试脚本解析及git diff --check通过。最初并发运行两套全量测试时旧启动测试出现子进程超时，单独重跑启动及全量通过，未放宽断言或时限。新增测试覆盖分类/50%边界/双箱/空箱、结构化持久化及隔离、用途覆盖、消失与未加载、取消/超时/断线、自然语言Mock路由，以及Python Skill经真实Node HTTP/寻路/物理模拟完成登记。不连接真实Minecraft，不请求付费LLM，游戏验收尚待用户操作。
+
+第二步专项测试：容器登记与出库相关 Python 测试20/20通过；Node 容器与交互测试45/45通过。全量回归需在本次代码变更后重新执行。
+
+本阶段最终自动化结果（2026-12-07）：Node全量 **255/255**、Python全量 **431/431**通过；容器与出库专项 **20/20**、Node容器专项 **6/6**通过，`git diff --check`通过。测试未连接真实Minecraft或付费LLM，仍需按下方步骤实际验收。

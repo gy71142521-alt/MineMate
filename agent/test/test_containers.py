@@ -1,6 +1,7 @@
 import asyncio
 import copy
 import json
+from collections import defaultdict
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,6 +19,7 @@ from app.tool_client import ToolClient
 from skills import SkillManager, SkillRequest
 from skills.catalog import create_skill_registry
 from skills.register_containers import RegisterContainers, RegisterParameters
+from skills.withdraw_items import WithdrawParameters
 from test_execution import MockNode
 
 
@@ -29,6 +31,7 @@ class ContainerNode(MockNode):
         self.absent = self.unloaded = self.blocked = self.far = self.lie_arrival = False
         self.dimension = "overworld"
         self.open_uncertain = self.changed = self.false_snapshot = self.scan_truncated = False
+        self.withdrawn = defaultdict(int)
 
     def world(self):
         world = super().world()
@@ -55,6 +58,8 @@ class ContainerNode(MockNode):
                             truncated=self.scan_truncated, inventoryObserved=False)
         elif name == "inspect_block":
             data.update(name="air" if self.absent else "chest", position=args["position"], visible=not self.blocked and not self.far)
+        elif name == "resolve_resource":
+            data.update(candidates=[{"kind": "item", "name": args["query"]}], ambiguous=False)
         elif name == "find_interaction_positions":
             data["candidates"] = [] if self.blocked else [{"position": {"x": 1, "y": 64, "z": 0}}]
         elif name == "goto_position":
@@ -69,6 +74,23 @@ class ContainerNode(MockNode):
                 data["containerId"] = "different"
             if self.false_snapshot:
                 data["classification"]["occupiedSlots"] += 1
+        elif name == "classify_container_item":
+            data.update(item_name=args["item_name"], category="minerals" if args["item_name"] in {"iron_ingot", "coal"} else "blocks", basis="test")
+        elif name == "transfer_item":
+            item = args["item_name"]
+            available = sum(i.get("count", 0) for i in self.observation.get("items", []) if i.get("name") == item)
+            amount = args["count"]
+            if available < amount:
+                result.update(success=False, data=None, error={"code": "INSUFFICIENT_ITEMS", "message": "short"})
+            else:
+                self.observation["items"] = [dict(i) for i in self.observation["items"]]
+                for i in self.observation["items"]:
+                    if i["name"] == item:
+                        i["count"] -= amount
+                        break
+                self.inventory[item] = self.inventory.get(item, 0) + amount
+                self.withdrawn[item] += amount
+                data.update(status="completed", item=item, inventoryDelta=amount, containerDelta=-amount)
         self.receipts[payload["requestId"]]["result"] = copy.deepcopy(result)
         return httpx.Response(200, json={"success": True, "data": result, "error": None})
 
@@ -108,6 +130,47 @@ inventoryObserved:true,observedAt:1234,...classifySlots(reg,[{name:'diamond',cou
 
     def names(self):
         return [n for n, _ in self.node.calls]
+
+    def withdraw_request(self, items, **extra):
+        request_id = extra.pop("request_id", "withdraw")
+        return SkillRequest.model_validate({"player": "Steve", "request_id": request_id, "skill": "withdraw_items",
+            "arguments": {"items": items, **extra}})
+
+    async def finish_withdraw(self, items, **extra):
+        submitted = await self.manager.submit(self.withdraw_request(items, **extra))
+        return await asyncio.wait_for(self.manager.wait_view(submitted["execution_id"], "Steve"), 3)
+
+    async def test_withdraw_parameters_are_strict_and_duplicate_items_rejected(self):
+        for args in ({"items": []}, {"items": [{"item_name": "iron_ingot", "count": 0}]},
+                     {"items": [{"item_name": "iron_ingot", "count": 257}]},
+                     {"items": [{"item_name": "iron_ingot", "count": 1}, {"item_name": "iron_ingot", "count": 2}]},
+                     {"items": [{"item_name": "iron_ingot", "count": "2"}]}):
+            with self.subTest(args=args), self.assertRaises(LLMError):
+                await self.manager.submit(SkillRequest.model_validate({"player": "Steve", "request_id": "bad-withdraw",
+                    "skill": "withdraw_items", "arguments": args}))
+
+    async def test_withdraw_multiple_items_and_16_batch_contract(self):
+        self.store.observe("test-world", "overworld", self.observation)
+        self.node.observation["items"].append({"name": "iron_ingot", "count": 40, "slot": 4})
+        self.node.observation["classification"]["slotCounts"]["minerals"] += 1
+        self.node.observation["classification"]["occupiedSlots"] += 1
+        result = await self.finish_withdraw([{"item_name": "iron_ingot", "count": 20}, {"item_name": "coal", "count": 1}])
+        self.assertTrue(result["success"], result)
+        self.assertEqual(self.node.withdrawn["iron_ingot"], 20)
+        self.assertEqual(self.node.withdrawn["coal"], 1)
+        self.assertTrue(all(args["count"] <= 16 for name, args in self.node.calls if name == "transfer_item"))
+        self.assertEqual(result["verification"]["checks"][0]["passed"], True)
+
+    async def test_withdraw_shortage_keeps_partial_transfers_and_reports_error(self):
+        self.store.observe("test-world", "overworld", self.observation)
+        self.node.observation["items"].append({"name": "iron_ingot", "count": 3, "slot": 4})
+        self.node.observation["classification"]["slotCounts"]["minerals"] += 1
+        self.node.observation["classification"]["occupiedSlots"] += 1
+        result = await self.finish_withdraw([{"item_name": "iron_ingot", "count": 8}], request_id="short")
+        self.assertFalse(result["success"])
+        self.assertEqual(result["error"]["code"], "ITEMS_INSUFFICIENT")
+        self.assertEqual(self.node.withdrawn["iron_ingot"], 3)
+        self.assertEqual(result["data"]["requests"][0]["taken"], 3)
 
     async def test_scan_real_category_data_persists_without_any_item_modifications(self):
         result = await self.finish()

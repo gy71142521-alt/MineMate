@@ -1,6 +1,6 @@
 const { object, number, position, describe } = require('../schema');
 const { ensure, vector, plainPosition, distance, state } = require('../common');
-const { classifySlots } = require('./classification');
+const { classifySlots, classifyItem } = require('./classification');
 
 const TYPES = ['chest', 'trapped_chest', 'barrel'];
 const clockwise = { north: [1, 0], east: [0, 1], south: [-1, 0], west: [0, -1] };
@@ -38,6 +38,13 @@ function inspectContainerWindow(bot, block, window) {
 }
 
 function registerContainers(registry) {
+  registry.register({ name: 'classify_container_item', description: '只读按当前Node registry和仓库规则返回一个物品的容器分类；不读取或修改容器。', mutates: false,
+    parameters: object({ item_name: describe(require('../schema').text, '运行时registry中的真实物品名称。') }),
+    execute({ bot }, args) {
+      const exists = bot.registry.itemsByName?.[args.item_name] || bot.registry.blocksByName?.[args.item_name];
+      ensure(exists, 'UNKNOWN_ITEM', '当前版本不存在指定物品。');
+      return state('completed', { item_name: args.item_name, ...classifyItem(bot.registry, args.item_name) });
+    } });
   registry.register({ name: 'inspect_containers', description: '只读发现附近已加载箱子/陷阱箱/木桶，双箱去重；不打开窗口，不知道库存。传position可复查某坐标是否仍为容器，区块未知不当作不存在。', mutates: false,
     parameters: object({ radius: describe(number(1, 16, true), '扫描半径，默认16；仅扫描已加载方块。'),
       max_results: describe(number(1, 16, true), '最多返回逻辑容器数，默认8，超过明确截断。'),
