@@ -60,7 +60,9 @@ Task 006.5 已实现阶段 A 基础设施，以及 `explore_and_find`、`gather_
 - 上方日志框显示 Node.js / Minecraft Bot 日志，下方显示 Python / Agent 日志；同时包含标准输出和错误输出。
 - **“停止全部”**停止本窗口创建的两个服务；关闭窗口也会先停止服务。停止后可再次启动。
 - **“清空日志”**只清空显示内容，不停止服务。可选择日志文字并按 Ctrl+C 复制。
-- 使用现有 `minecraft-bot/.env` 和 `agent/.env`，不会修改或在界面展示配置。修改配置后停止并重新启动。
+- **“环境配置”**可编辑两端 `.env`，包含 LAN 端口、认证、模型接口、超时和预算；密钥默认隐藏。保存后停止并重新启动服务生效，可一键对齐本机 API 地址。
+- **“人格提示词”**可修改 Bot 的语气和性格，保存到本地 `data/launcher-persona.txt`；Python 重启生效，不更改工具权限和真实结果核验。
+- **“管理控制台”**显示地址及两端日志，支持健康检查、真实世界快照、自然语言指令、运行中插话、停止动作和当前玩家会话重置；悬停字段和按钮可查看说明。
 - 窗口只显示进程状态，不把进程运行等同于 Minecraft 连接成功或 API 已就绪；请查看对应日志。Microsoft 首次认证仍按日志提示在浏览器中操作。
 
 启动前需要：
@@ -84,7 +86,7 @@ Set-Location 'D:\桌面\MineMate'
 
 ## 实现与测试
 
-- `launcher.py`：Python 标准库 Tkinter 界面、后台进程管理和实时日志读取，没有新增依赖。直接启动 `node src/index.js` 和虚拟环境的 `python -u -m app.main`，分别使用原服务目录。
+- `launcher.py`：子进程管理和日志流；`launcher_ui.py`：Tkinter 界面；`launcher_support.py`：配置保存、脱敏、受限 API 客户端。复用现有 python-dotenv/httpx，无新增依赖。直接启动 `node src/index.js` 和虚拟环境的 `python -u -m app.main`。
 - `start-minemate.cmd`：双击入口，使用现有虚拟环境的 `pythonw.exe` 打开窗口，避免额外服务控制台。
 - `agent/test/test_launcher.py`：启动配置检查、两个真实测试子进程的中文/无换行日志、启动回滚、重复启动、退出码、停止范围与超时清理。
 
@@ -93,9 +95,9 @@ Set-Location 'D:\桌面\MineMate'
 启动器测试在 `agent` 目录运行：
 
 ```powershell
-.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s test -p test_launcher.py -v
+.\.venv\Scripts\python.exe -X utf8 -m unittest discover -s test -p "test_launcher*.py" -v
 ```
 
 此测试使用临时子进程，不连接真实 Minecraft，不请求付费模型。图形界面的按钮、关闭窗口和真实 Bot/Agent 联动仍需实际操作验收。
 
-本次自动化结果：Node **138/138**、Python **65/65**（其中启动器新增 6 项）通过；启动器和测试文件的 Python 编译检查通过。实际测试环境使用现有 Python 3.14.10 / Tk 9.0；尚未验证 Python 3.12 下的图形界面。
+设置生效规则、API 地址、指令与记忆重置范围及手动验收见 [启动器指南](docs/launcher.md)。部分 Windows Python 的 Tcl/Tk 资源以 zip 打包，启动器按需将安装自带资源展开到忽略提交的 `data/launcher-tk/`，不下载资源。

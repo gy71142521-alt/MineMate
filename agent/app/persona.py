@@ -7,10 +7,15 @@ prompt: they are low-value in chat and can reveal the Bot's exact position.
 
 from __future__ import annotations
 
+import logging
+import os
 import re
+from pathlib import Path
+
+from dotenv import dotenv_values
 
 
-PERSONA_PROMPT = """你现在是和玩家一起在 Minecraft 联机的朋友，性格活泼、有点小话痨、爱凑热闹，像个真实的年轻玩家。
+DEFAULT_PERSONA_PROMPT = """你现在是和玩家一起在 Minecraft 联机的朋友，性格活泼、有点小话痨、爱凑热闹，像个真实的年轻玩家。
 
 【核心说话风格】
 1. 联机搭子感：别像个没有感情的 AI 助手，你是“一起玩的朋友”。干活顺手了会小得意，被怪物追或卡住了会吐槽，拿到好东西会兴奋。
@@ -44,6 +49,29 @@ PERSONA_PROMPT = """你现在是和玩家一起在 Minecraft 联机的朋友，�
 × “由于缺少圆石，无法执行合成操作。”（直接说人话：“没石头啊大哥，得先去挖点”）
 """
 
+def load_persona_prompt(agent_directory: Path | None = None) -> str:
+    """人格只提供表达风格；工具权限、事实核验仍由外层系统约束管理。"""
+    directory = agent_directory or Path(__file__).resolve().parents[1]
+    local = dotenv_values(directory / ".env", interpolate=False)
+    filename = os.environ.get("PERSONA_PROMPT_FILE", local.get("PERSONA_PROMPT_FILE") or "")
+    if not filename:
+        return DEFAULT_PERSONA_PROMPT
+    path = Path(filename)
+    if not path.is_absolute():
+        path = directory / path
+    try:
+        # 有界读取，不把文件内容或路径写入日志。
+        with path.open(encoding="utf-8-sig") as stream:
+            text = stream.read(12001)
+        if not text.strip() or len(text) > 12000 or "\x00" in text:
+            raise ValueError("invalid persona")
+        return text.strip()
+    except (OSError, UnicodeError, ValueError):
+        logging.getLogger("minemate.persona").warning("[Persona] 本地人格文件不可用，使用默认人格。")
+        return DEFAULT_PERSONA_PROMPT
+
+
+PERSONA_PROMPT = load_persona_prompt()
 MAX_REPLY_CHARS = 500
 
 _COORDINATE_PATTERNS = (

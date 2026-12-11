@@ -11,7 +11,10 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 
-spec = importlib.util.spec_from_file_location("minemate_test_launcher", Path(__file__).resolve().parents[2] / "launcher.py")
+PROJECT = Path(__file__).resolve().parents[2]
+if str(PROJECT) not in sys.path:
+    sys.path.insert(0, str(PROJECT))
+spec = importlib.util.spec_from_file_location("minemate_test_launcher", PROJECT / "launcher.py")
 launcher = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = launcher
 spec.loader.exec_module(launcher)
@@ -88,6 +91,20 @@ class LauncherTests(unittest.TestCase):
         self.wait_log(lambda logs: any("退出码=7" in text for _, text in logs))
         self.assertEqual(self.processes.snapshot()["Node"], 7)
         self.assertTrue(any("startup-error" in text for _, text in self.logs))
+
+    def test_explicit_service_environment_and_split_secret_log_redaction(self):
+        secret = "fake-sensitive-launcher-value"
+        code = ("import os,time; value=os.environ['LLM_API_KEY']; "
+                "os.write(1,value[:12].encode()); time.sleep(.05); "
+                "os.write(1,(value[12:]+' finished').encode())")
+        service = launcher.Service("Python", (sys.executable, "-u", "-c", code), Path.cwd(), {"LLM_API_KEY": secret})
+        with patch.dict(os.environ, {"LLM_API_KEY": "inherited-other-value"}):
+            self.processes.start([service])
+        self.wait_log(lambda logs: any("已退出" in text for _, text in logs))
+        output = "".join(text for _, text in self.logs)
+        self.assertIn("[已隐藏] finished", output)
+        self.assertNotIn(secret, output)
+        self.assertNotIn("inherited-other-value", output)
 
     def test_stop_only_affects_owned_children(self):
         unrelated = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], creationflags=launcher.NO_WINDOW)

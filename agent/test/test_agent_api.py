@@ -11,6 +11,28 @@ from test_llm_client import llm_settings, completion
 
 
 class AgentApiTests(unittest.IsolatedAsyncioTestCase):
+    async def test_memory_reset_rejects_active_player_and_resets_idle_player(self):
+        from unittest.mock import AsyncMock, Mock
+        memory = Mock()
+        memory.reset = AsyncMock()
+        handler = MessageHandler(llm_settings(), AsyncMock())
+        handler.active_players.add("steve")
+        with patch.object(main, "message_handler", handler), patch.object(main, "memory_manager", memory):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:
+                response = await client.post("/api/agent/memory/Steve/reset")
+                self.assertEqual(response.status_code, 409)
+                memory.reset.assert_not_awaited()
+                handler.active_players.clear()
+                work = Mock()
+                work.done.return_value = False
+                with patch.object(main.task_manager, "_work", {"id": work}), patch.object(main.task_manager, "records", {"id": {"player": "Steve"}}):
+                    response = await client.post("/api/agent/memory/Steve/reset")
+                    self.assertEqual(response.status_code, 409)
+                    memory.reset.assert_not_awaited()
+                response = await client.post("/api/agent/memory/Steve/reset")
+                self.assertEqual(response.status_code, 200)
+                memory.reset.assert_awaited_once_with("Steve")
+
     async def request(self, handler, payload):
         with patch.object(main, "message_handler", handler):
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=main.app), base_url="http://test") as client:

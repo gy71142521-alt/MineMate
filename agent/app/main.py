@@ -220,6 +220,11 @@ async def memory_reset(player: str) -> dict:
         raise LLMError(503, "MEMORY_DISABLED", "记忆模块未启用。")
     if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", player):
         raise LLMError(400, "INVALID_ARGUMENT", "玩家名无效。")
+    if player.lower() in message_handler.active_players or any(
+        not work.done() and task_manager.records.get(task_id, {}).get("player", "").lower() == player.lower()
+        for task_id, work in task_manager._work.items()
+    ):
+        raise LLMError(409, "PLAYER_BUSY", "请先结束该玩家正在执行的任务，再重置记忆。")
     await memory_manager.reset(player)
     return success({"player": player, "reset": True})
 
