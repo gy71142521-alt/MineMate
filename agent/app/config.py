@@ -41,6 +41,7 @@ class Settings:
     task_planner_enabled: bool = True
     task_max_steps: int = 24
     task_max_tool_calls: int = 32
+    skill_max_tool_calls: int = 192
     task_timeout: float = 120
     task_max_consecutive_errors: int = 3
     task_max_same_error: int = 2
@@ -168,8 +169,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         execution_mode=execution_mode,
         task_planner_enabled=planner_enabled == "true",
         task_max_steps=bounded_int_range("TASK_MAX_STEPS", 24, 1, 64),
-        # 与ExecutionRequest的单任务工具预算上限一致，允许现有128次配置。
+        # 外层只统计直接 Tool 和 Skill 选择；Skill 内部使用独立的有界预算。
         task_max_tool_calls=bounded_int_range("TASK_MAX_TOOL_CALLS", 32, 1, 192),
+        skill_max_tool_calls=bounded_int_range("SKILL_MAX_TOOL_CALLS", 192, 1, 192),
         task_timeout=bounded_number("TASK_TIMEOUT", 120, 600),
         task_max_consecutive_errors=bounded_int_range("TASK_MAX_CONSECUTIVE_ERRORS", 3, 1, 10),
         task_max_same_error=bounded_int_range("TASK_MAX_SAME_ERROR", 2, 1, 5),

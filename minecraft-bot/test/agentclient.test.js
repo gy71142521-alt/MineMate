@@ -164,3 +164,18 @@ test('运行中插话走 steer，不中止原请求；无活动 turn 时拒绝',
   assert.equal(client.isActive('Steve'), false);
   assert.deepEqual(await client.steer('Steve', '再停一下'), { accepted: false });
 });
+
+test('结束接收可以探测脚本启动的后台 Skill，不受普通消息冷却影响', async () => {
+  const calls = [];
+  const client = createAgentClient({}, { logger, fetchImpl: async (url, options) => {
+    calls.push([url, JSON.parse(options.body)]);
+    return new Response(JSON.stringify({ success: true, data: { accepted: true }, error: null }));
+  } });
+  assert.equal((await client.steer('Steve', '丢完了！')).accepted, true);
+  assert.equal(calls[0][0], 'http://127.0.0.1:8000/api/agent/steer');
+  assert.equal(client.isActive('Steve'), false);
+  assert.equal((await client.steer('Steve', '不要结束')).accepted, false);
+  assert.equal(calls.length, 1);
+  client.dispose();
+  assert.equal((await client.steer('Steve', '结束')).accepted, false);
+});

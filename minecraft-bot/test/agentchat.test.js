@@ -20,6 +20,21 @@ function fixture(handler = async () => ({ intent: 'follow', arguments: {}, reply
   return { bot, sent, requests, moves, errors, logs };
 }
 
+test('接收结束探测成功不重复转发，非接收阶段仍作为普通消息处理', async () => {
+  for (const accepted of [true, false]) {
+    const bot = new EventEmitter(); bot.username = 'MineMate'; bot.chat = () => {};
+    const probes = [], messages = [];
+    const agent = { isActive: () => false, steer: async (...args) => { probes.push(args); return { accepted }; },
+      message: async (...args) => { messages.push(args); return null; } };
+    registerChatEvents(bot, { log() {}, error() {} }, null, null, agent);
+    bot.emit('spawn');
+    bot.emit('chat', 'Steve', '结束！');
+    await flush();
+    assert.deepEqual(probes, [['Steve', '结束！']]);
+    assert.equal(messages.length, accepted ? 0 : 1);
+  }
+});
+
 test('自然语言异步转发并回复，follow/goto/stop 意图不会执行游戏动作', async () => {
   for (const intent of ['follow', 'goto', 'stop', 'query_status']) {
     const state = fixture(async () => ({ intent, arguments: {}, reply: '已识别，尚未执行' }));

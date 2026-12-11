@@ -4,6 +4,12 @@ const DEFAULT_AGENT = Object.freeze({
 });
 const INTENTS = new Set(['conversation', 'query_status', 'follow', 'goto', 'stop', 'unsupported', 'clarification']);
 
+// 仅用于在没有自然语言请求时也探测后台接收 Skill；最终有效性由 Python 窗口判定。
+function isReceiptFinish(text) {
+  return typeof text === 'string' && new Set(['结束', '结束了', '结束接收', '结束等待', '停止接收', '不用等了', '不等了',
+    '好了', '好啦', '丢完了', '我丢完了', '扔完了', '给完了', '放完了', '放好了', '就这些', '就这些了']).has(text.replace(/[\s\u200b-\u200f\u2060-\u206f\ufeff。！!，,.？?]/gu, ''));
+}
+
 function validIntent(data) {
   if (!data || !INTENTS.has(data.intent) || typeof data.reply !== 'string' || !data.reply.trim() || data.reply.length > 500) return false;
   if (Object.keys(data).some((key) => !['intent', 'arguments', 'reply'].includes(key))) return false;
@@ -87,7 +93,7 @@ function createAgentClient(config = {}, { fetchImpl = fetch, clock = Date.now, l
   }
 
   async function steer(player, text, context = {}) {
-    if (disposed || !isActive(player)) return { accepted: false };
+    if (disposed || !options.enabled || (!isActive(player) && !isReceiptFinish(text))) return { accepted: false };
     if (typeof text !== 'string' || text.length > 500 || !text.trim()) return { accepted: false };
     if (!/^[A-Za-z0-9_]{3,16}$/.test(player)) return { accepted: false };
     const controller = new AbortController();
@@ -133,4 +139,4 @@ function createAgentClient(config = {}, { fetchImpl = fetch, clock = Date.now, l
   return { message, dispose, cancel, isActive, steer };
 }
 
-module.exports = { createAgentClient, DEFAULT_AGENT, validIntent, safeReply };
+module.exports = { createAgentClient, DEFAULT_AGENT, validIntent, safeReply, isReceiptFinish };

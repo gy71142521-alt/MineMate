@@ -183,6 +183,78 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         client.catalog.return_value = (definitions, 1)
         return runtime, llm, client, skills
 
+    async def test_skill_internal_calls_preserve_evidence_without_charging_round(self):
+        runtime, llm, client, skills = self.skill_runtime()
+        runtime.settings = replace(runtime.settings, task_max_tool_calls=4, skill_max_tool_calls=128)
+        skills.submit.side_effect = None
+        skills.submit.return_value = {"execution_id": "many-calls", "skill": "craft_item",
+            "status": "completed", "success": True, "error": None, "data": {},
+            "verification": {"verified": True}, "steps": [{"tool": "inspect_recipe"}], "calls": 100}
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("execute_skill", {"skill": "craft_item", "arguments": {
+                "item_name": "crafting_table", "count": 1}}, identity="skill1")]},
+            {"tool_calls": [tool_call("execute_skill", {"skill": "craft_item", "arguments": {
+                "item_name": "stick", "count": 4}}, identity="skill2")]},
+            {"tool_calls": [tool_call("place_block")]},
+            {"tool_calls": [finish_call("合成与放置完成。")]}]
+        with self.assertLogs("minemate.orchestration", level="INFO") as logs:
+            result = await runtime.run(MessageRequest(player="Steve", message="合成并放置"))
+        self.assertEqual(result["reply"], "合成与放置完成。")
+        self.assertEqual(skills.submit.await_count, 2)
+        for submitted in skills.submit.call_args_list:
+            self.assertEqual(submitted.args[0].max_tool_calls, 128)
+        client.execute.assert_awaited_once()
+        observations = [json.loads(m["content"]) for m in llm.tool_completion.call_args.args[0]
+                        if m.get("role") == "tool"]
+        self.assertEqual([o["data"]["calls"] for o in observations if o["tool"] == "execute_skill"], [100, 100])
+        self.assertIn("inspect_recipe", json.dumps(observations))
+        self.assertTrue(any("internal_calls=100 internal_limit=128 round_calls=2 round_limit=4" in l
+                            for l in logs.output))
+
+    async def test_skill_gets_full_internal_budget_with_one_round_slot_left(self):
+        runtime, _, _, skills = self.skill_runtime()
+        runtime.settings = replace(runtime.settings, task_max_tool_calls=2, skill_max_tool_calls=64)
+        state = RuntimeState(tool_calls=1)
+        arguments = {"skill": "craft_item", "arguments": {"item_name": "stick", "count": 4}}
+        call = ToolCall.model_validate(tool_call("execute_skill", arguments))
+        await runtime._execute_skill(MessageRequest(player="Steve", message="合成木棍"),
+                                     state, [], None, call, arguments)
+        self.assertEqual(skills.submit.call_args.args[0].max_tool_calls, 64)
+        self.assertEqual(state.tool_calls, 2)
+
+    async def test_skill_failed_attempts_count_once_and_cannot_exceed_round_limit(self):
+        for failure in (LLMError(422, "INVALID_SKILL_ARGUMENT", "参数无效。"), RuntimeError("mock")):
+            with self.subTest(failure=type(failure).__name__):
+                runtime, _, _, skills = self.skill_runtime()
+                runtime.settings = replace(runtime.settings, task_max_tool_calls=2)
+                skills.submit.side_effect = failure
+                state, messages = RuntimeState(), []
+                arguments = {"skill": "craft_item", "arguments": {"item_name": "stick", "count": 4}}
+                for i in range(3):
+                    call = ToolCall.model_validate(tool_call("execute_skill", arguments, identity=f"skill{i}"))
+                    await runtime._execute_skill(MessageRequest(player="Steve", message="合成木棍"),
+                                                 state, messages, None, call, arguments)
+                self.assertEqual(state.tool_calls, 2)
+                self.assertEqual(skills.submit.await_count, 2)
+                self.assertEqual(json.loads(messages[-1]["content"])["error"]["code"], "CALL_LIMIT")
+
+    async def test_skill_internal_failure_keeps_real_call_count_and_error(self):
+        runtime, _, _, skills = self.skill_runtime()
+        skills.submit.side_effect = None
+        skills.submit.return_value = {"execution_id": "limited", "skill": "craft_item",
+            "status": "failed", "success": False, "data": {}, "calls": 64, "steps": [],
+            "verification": None, "error": {"code": "CALL_LIMIT", "message": "内部调用预算已用尽。"}}
+        state, messages = RuntimeState(), []
+        arguments = {"skill": "craft_item", "arguments": {"item_name": "stick", "count": 4}}
+        call = ToolCall.model_validate(tool_call("execute_skill", arguments))
+        await runtime._execute_skill(MessageRequest(player="Steve", message="合成木棍"),
+                                     state, messages, None, call, arguments)
+        observed = json.loads(messages[-1]["content"])
+        self.assertFalse(observed["success"])
+        self.assertEqual(observed["error"]["code"], "CALL_LIMIT")
+        self.assertEqual(observed["data"]["calls"], 64)
+        self.assertEqual(state.tool_calls, 1)
+
     async def test_skill_first_catalog_and_dispatch_in_direct_and_plan_modes(self):
         examples = [
             ("craft_item", {"item_name": "iron_chestplate", "count": 1}),

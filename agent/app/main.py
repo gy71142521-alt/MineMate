@@ -262,10 +262,13 @@ async def agent_message(request: MessageRequest, http_request: Request) -> JSONR
 
 @app.post("/api/agent/steer")
 async def agent_steer(request: MessageRequest) -> JSONResponse:
-    """Insert a player instruction into the next step of a running turn."""
+    """接收阶段的结束信号立即生效；其他插话仍进入原 turn 的下一步。"""
     token = diagnostics.set_request_id(uuid.uuid4().hex[:8])
     try:
-        accepted = await message_handler.steer(request)
+        # 接收窗口的结束信号应立即生效，不排队等待 Skill 完成或再次请求模型。
+        accepted = skill_manager.finish_receipt(request.player, request.message)
+        if not accepted:
+            accepted = await message_handler.steer(request)
         logger.info("[HTTP] /api/agent/steer player=%s accepted=%s", request.player, accepted)
         return JSONResponse(status_code=200, content=success({"accepted": accepted}))
     finally:

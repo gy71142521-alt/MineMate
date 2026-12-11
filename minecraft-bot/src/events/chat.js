@@ -1,3 +1,5 @@
+const { isReceiptFinish } = require('../agentclient');
+
 function registerChatEvents(bot, logger = console, movement, perception, agent) {
   let ready = false;
   let generation = 0;
@@ -178,7 +180,7 @@ function registerChatEvents(bot, logger = console, movement, perception, agent) 
       // 原请求的最终回复仍会由原调用链发送。没有活动任务时走普通消息。
       const deliver = async () => {
         if (!ready || currentGeneration !== generation) return null;
-        if (agent.isActive?.(username)) {
+        if (agent.isActive?.(username) || isReceiptFinish(command)) {
           const steered = await agent.steer?.(username, command);
           if (steered?.accepted) return null;
         }

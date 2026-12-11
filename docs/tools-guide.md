@@ -190,7 +190,7 @@
 
 观察到受伤或死亡事件可以返回 completed，但只有 `deathObserved:true` 才确认死亡；`damageObserved:true` 只确认造成过伤害。没有这些证据时返回 uncertain，不会自动持续打到死亡，也没有自动索敌、躲避爆炸或撤退恢复系统。
 
-## 9. 功能方块交互与容器：5 个
+## 9. 功能方块交互与容器：6 个
 
 | 工具 | 参数示例 | 能做什么 | 范围与限制 |
 | --- | --- | --- | --- |
@@ -198,11 +198,14 @@
 | `open_furnace` | `{"position":{"x":10,"y":64,"z":8}}` | 返回普通熔炉输入、燃料、输出、进度及燃料状态，然后关闭 | 不投料、不取物；不支持高炉/烟熏炉适配 |
 | `open_container` | `{"position":{"x":10,"y":64,"z":8}}` | 返回箱子、陷阱箱或木桶的物品快照，然后关闭 | 不包括末影箱、潜影盒及任意模组容器 |
 | `interact_block` | `{"position":{"x":10,"y":64,"z":8}}` | 对指定门、按钮或拉杆发送一次交互，观察方块属性变化 | 不接受期望 open/closed 状态；实际能否切换取决于游戏规则，例如铁门需红石 |
-| `transfer_item` | `{"position":{"x":10,"y":64,"z":8},"direction":"withdraw","item_name":"coal","count":4}` | 在支持的箱子/木桶与背包间存取，验证双方增减 | direction 为 deposit/withdraw；count 必填整数 1～16；不操作熔炉槽位 |
+| `transfer_item` | `{"position":{"x":10,"y":64,"z":8},"direction":"withdraw","item_name":"coal","count":4}` | 在支持的箱子/木桶与背包间存取，验证双方增减 | direction 为 deposit/withdraw；count 必填整数 1～4096，allow_partial=true按来源和兼容容量尽量转移；不操作熔炉槽位 |
+| `sort_container` | `{"position":{"x":10,"y":64,"z":8},"max_clicks":512}` | 在箱子/陷阱箱/木桶内合并完全兼容的堆叠并按name排序，空槽置后 | 仅操作容器槽；严格比较metadata/NBT/components等物品属性；不借背包空间、不丢弃、不寻路；点击预算1～1024；出库/入库Skill在实际存取后离箱前最多调用一次 |
 
 功能方块操作需要已加载、类型匹配且在约 4.5 格交互范围内。窗口工具在本次操作结束、异常或取消时关闭窗口，不返回可供下次继续操作的 Mineflayer 句柄。
 
 这些 open 工具会真实打开游戏窗口，注册为修改工具，可能停止移动；它们不等同于纯只读感知。无需先调用 open_workbench 才能 craft_item，也无需先 open_container 才能 transfer_item，实际操作工具会自行处理窗口。
+
+分类入库新增 `deposit_items` Skill：receive 只存提示后接收窗口内的新增物品，inventory 存明确清单，container 分批将源箱货物送入登记同类箱；多物品出库仍用 `withdraw_items`。旧 `transfer_item` 可选 `allow_partial=true` 按兼容空间部分转移，deposit 可用 `retain_count` 保留原有名称数量，`expected_container_id` 防止容器结构变化后误存；不传保持旧合同。源箱搬运先尽量装满可用背包再分类入库，明确清单不会多拿；Skill重开箱及读取背包独立核验，满箱换箱，不丢弃；实际存取后离箱前整理一次。新增 `announce_item_receipt({seconds:10})` 只发固定接收提示，实际窗口由 Skill 管理，玩家应等提示后再丢物。独立工具 `sort_container` 也可单独整理容器。详见[入库指南](container-management.md#第三步分类入库)和[容器整理说明](container-management.md#第四步独立容器整理工具)。
 
 `interact_block` 观察不到属性变化时返回 uncertain，而不是宣称门已打开。容器存取需要来源数量足够、目标存在可接收槽位；不自动整理背包、分拆 64 个的请求或跨多个容器寻找物品。
 

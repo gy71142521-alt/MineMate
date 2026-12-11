@@ -4,7 +4,7 @@ from app.containers import ContainerStore
 from app.execution.manager import ExecutionError, inventory_counts
 
 from ..base import Skill
-from ..container_helpers import ContainerNavigator
+from ..container_helpers import ContainerNavigator, ContainerSorter
 from ..explore_and_find import player, position, distance
 from ..models import SkillCheck, SkillVerification
 from ..runtime import SkillRuntime
@@ -80,6 +80,7 @@ class _Withdraw:
     async def inspect(self, record: dict) -> dict:
         target = min((position(point) for point in record.get("positions", [])),
                      key=lambda point: distance(self.data["origin"], point))
+        await self.sorter.visit(record["container_id"], target)
         if not await self.navigator.approach(target):
             raise ExecutionError("CONTAINER_UNREACHABLE")
         observation = await self.navigator.call("open_container", {"position": target})
@@ -92,29 +93,41 @@ class _Withdraw:
                         if item.get("name") == item_name)
         taken = 0
         while needed > 0 and available > 0:
-            amount = min(16, needed, available)
+            amount = min(needed, available)
             target = min((position(point) for point in record.get("positions", [])),
                          key=lambda point: distance(self.data["origin"], point))
-            result = await self.navigator.call("transfer_item", {
-                "position": target, "direction": "withdraw", "item_name": item_name, "count": amount,
-            })
+            try:
+                result = await self.navigator.call("transfer_item", {
+                    "position": target, "direction": "withdraw", "item_name": item_name, "count": amount,
+                    "allow_partial": True, "expected_container_id": record["container_id"],
+                })
+            except ExecutionError as error:
+                if not taken or error.uncertain or error.code not in {"NO_SPACE", "INSUFFICIENT_ITEMS"}:
+                    raise
+                self.data["errors"].append({"container_id": record["container_id"],
+                                            "item_name": item_name, "code": error.code})
+                return taken
             data = result
             if data.get("status") != "completed":
                 raise ExecutionError("TRANSFER_NOT_CONFIRMED", uncertain=data.get("status") == "uncertain")
             delta = data.get("inventoryDelta")
-            if type(delta) is not int or delta != amount:
+            if type(delta) is not int or not 0 < delta <= amount or data.get("containerDelta") != -delta:
                 raise ExecutionError("TRANSFER_NOT_CONFIRMED", uncertain=True)
-            taken += amount
-            needed -= amount
-            available -= amount
+            taken += delta
+            needed -= delta
+            available -= delta
             self.data["transfers"].append({"container_id": record["container_id"],
-                                           "item_name": item_name, "count": amount})
+                                           "item_name": item_name, "count": delta})
+            self.sorter.changed()
             self.progress("transferred")
+            # 部分装入后若已无兼容容量，下一次明确NO_SPACE即返回已取数量。
+            # 同一箱其它变体仍可再尝试，不能按16件人为拆批。
         return taken
 
     async def run(self) -> dict:
         self.data["origin"], self.data["dimension"] = player(await self.runtime.snapshot())
         self.navigator = ContainerNavigator(self.runtime, self.data["origin"], self.p.search_radius, "withdraw")
+        self.sorter = ContainerSorter(self.navigator, self.data, self.progress)
         records = self.store.list(self.world_id, self.data["dimension"])
         if not records:
             raise ExecutionError("CONTAINER_MEMORY_EMPTY")
@@ -150,8 +163,10 @@ class _Withdraw:
                                                 "item_name": request["item_name"], "code": error.code})
                     self.progress("source_skipped")
             if request["taken"] < request["requested"]:
+                await self.sorter.flush()
                 self.progress("insufficient")
                 raise ExecutionError("ITEMS_INSUFFICIENT")
+        await self.sorter.flush()
         self.data["stage"] = "verifying"
         self.data["inventory_current"] = True
         return self.data

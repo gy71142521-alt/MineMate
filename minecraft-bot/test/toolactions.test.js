@@ -38,6 +38,19 @@ function fixture({ movement: suppliedMovement } = {}) {
   const run = (name, args) => tools.execute(name, args, 'Steve');
   return { bot, tools, run, setBlock, addItem, inventory, blocks, movement };
 }
+test('接收入库邀请使用口语聊天，不改变背包或世界，并校验秒数', async () => {
+  const f = fixture(), messages = [];
+  f.bot.chat = text => messages.push(text);
+  f.addItem('diamond', 2);
+  const before = structuredClone(f.inventory);
+  assert.equal((await f.run('announce_item_receipt', { seconds: 10 })).data.announced, true);
+  assert.deepEqual(messages, ['好呀，丢给我吧！丢完跟我说“结束”就行，我最多等你10秒。']);
+  assert.deepEqual(f.inventory, before);
+  assert.equal(f.blocks.size, 0);
+  assert.equal((await f.run('announce_item_receipt', { seconds: 61 })).success, false);
+  assert.equal(messages.length, 1);
+});
+
 test('挖掘仅作用指定方块，验证真实空气及工具缺失、耐久、距离和可见性', async () => {
   const f = fixture();
   const position = { x: 1, y: 64, z: 0 };
@@ -585,6 +598,105 @@ test('窗口打开时使用窗口背包槽验证存取，不把旧 bot.inventory
   const result = await f.run('transfer_item', { position, direction: 'deposit', item_name: 'dirt', count: 3 });
   assert.equal(result.data.status, 'completed'); assert.equal(result.data.inventoryDelta, -3);
   assert.equal(dirt.count, 8);
+});
+
+test('入库按真实容量部分存入并保持原有数量，默认整批合同不变', async () => {
+  const f = fixture(), p = { x: 1, y: 64, z: 0 }, dirt = f.addItem('dirt', 12);
+  const stored = { ...dirt, count: 62 }, slots = [stored, { ...dirt, count: 12 }];
+  const w = { slots, inventoryStart: 1, inventoryEnd: 2, deposit: async (_type, _meta, n) => {
+    stored.count += n; slots[1].count -= n;
+  } };
+  windowFixture(f, 'chest', w);
+  const args = { position: p, direction: 'deposit', item_name: 'dirt', count: 8, retain_count: 5 };
+  assert.equal((await f.run('transfer_item', args)).error.code, 'NO_SPACE');
+  assert.equal(stored.count, 62);
+  const result = await f.run('transfer_item', { ...args, allow_partial: true });
+  assert.equal(result.data.moved, 2); assert.equal(result.data.inventoryDelta, -2);
+  assert.equal(stored.count, 64); assert.equal(slots[1].count, 10);
+  stored.count = 0;
+  const preserved = await f.run('transfer_item', { ...args, allow_partial: true });
+  assert.equal(preserved.data.moved, 5); assert.equal(slots[1].count, 5);
+  assert.equal((await f.run('transfer_item', { ...args, allow_partial: true })).error.code, 'INSUFFICIENT_ITEMS');
+});
+
+test('入库同名不同NBT不能误判叠加空间，向官方API传实际源变体', async () => {
+  const f = fixture(), p = { x: 1, y: 64, z: 0 }, item = f.addItem('diamond_sword', 1, { stackSize: 1, nbt: { enchant: 'sharpness' } });
+  const slots = [{ ...item, nbt: { enchant: 'smite' } }, { ...item }];
+  let calls = 0;
+  const w = { slots, inventoryStart: 1, inventoryEnd: 2, deposit: async (_type, metadata, n, nbt) => {
+    calls++; assert.equal(metadata, item.metadata); assert.deepEqual(nbt, item.nbt);
+    slots[0] = { ...slots[1] }; slots[1] = null;
+  } };
+  windowFixture(f, 'chest', w);
+  const args = { position: p, direction: 'deposit', item_name: 'diamond_sword', count: 1, allow_partial: true, retain_count: 0 };
+  assert.equal((await f.run('transfer_item', args)).error.code, 'NO_SPACE');
+  assert.equal(calls, 0);
+  slots[0] = null;
+  assert.equal((await f.run('transfer_item', args)).data.status, 'completed');
+  assert.equal(calls, 1);
+});
+
+test('入库容器ID发生变化时转移前拒绝；取消在途API不重复并关闭窗口', async () => {
+  const f = fixture(), p = { x: 1, y: 64, z: 0 }, dirt = f.addItem('dirt', 8);
+  const slots = [null, { ...dirt }]; let release, calls = 0;
+  const w = { slots, inventoryStart: 1, inventoryEnd: 2, deposit: () => { calls++; return new Promise(resolve => { release = resolve; }); } };
+  const closed = windowFixture(f, 'chest', w);
+  const args = { position: p, direction: 'deposit', item_name: 'dirt', count: 2, allow_partial: true, retain_count: 5 };
+  assert.equal((await f.run('transfer_item', { ...args, expected_container_id: 'barrel:1,64,0' })).error.code, 'CONTAINER_CHANGED');
+  assert.equal(calls, 0);
+  const pending = f.run('transfer_item', { ...args, expected_container_id: 'chest:1,64,0' });
+  await new Promise(resolve => setImmediate(resolve));
+  f.tools.cancel('Steve'); assert.equal((await pending).error.code, 'CANCELLED');
+  release(); await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls, 1); assert.equal(f.bot.currentWindow, null); assert.ok(closed() >= 2);
+});
+
+test('无空槽仍可取入未满栈，真实容量耗尽后NO_SPACE且不再操作', async () => {
+  const f = fixture(), p = { x: 1, y: 64, z: 0 }, dirt = f.addItem('dirt', 8);
+  const slots = [{ ...dirt }, { ...dirt, count: 61 }];
+  const w = { slots, inventoryStart: 1, inventoryEnd: 2 };
+  windowFixture(f, 'chest', w); f.bot.inventory.emptySlotCount = () => 0;
+  let calls = 0;
+  f.bot.transfer = async options => {
+    calls++; assert.equal(options.window, w);
+    assert.deepEqual([options.sourceStart, options.sourceEnd, options.destStart, options.destEnd], [0, 1, 1, 2]);
+    assert.equal(options.count, 3);
+    slots[0].count -= options.count; slots[1].count += options.count;
+  };
+  const args = { position: p, direction: 'withdraw', item_name: 'dirt', count: 8, allow_partial: true };
+  assert.equal((await f.run('transfer_item', args)).data.inventoryDelta, 3);
+  assert.equal(slots[0].count, 5);
+  assert.equal((await f.run('transfer_item', args)).error.code, 'NO_SPACE');
+  assert.equal(calls, 1);
+});
+
+test('容量取物跨越16件，按真实1/16/64堆叠上限装满可用背包槽且不超过清单', async () => {
+  for (const stackSize of [1, 16, 64]) {
+    const f = fixture(), p = { x: 1, y: 64, z: 0 }, exemplar = f.addItem('test_item', 1, { stackSize });
+    const slots = [...Array.from({ length: 27 }, () => ({ ...exemplar, count: stackSize })),
+      { ...exemplar, count: stackSize - 1 }, null];
+    let calls = 0;
+    const win = { slots, inventoryStart: 27, inventoryEnd: 29, withdraw: async (_type, _metadata, n) => {
+      calls++;
+      assert.equal(n, stackSize + 1);
+      let left = n;
+      for (let i = 0; i < 27 && left; i++) { const moved = Math.min(left, slots[i]?.count ?? 0); slots[i].count -= moved; left -= moved; if (!slots[i].count) slots[i] = null; }
+      slots[27].count = stackSize; slots[28] = { ...exemplar, count: stackSize };
+    } };
+    windowFixture(f, 'chest', win);
+    const result = await f.run('transfer_item', { position: p, direction: 'withdraw', item_name: 'test_item', count: 4096, allow_partial: true });
+    assert.equal(result.data.status, 'completed'); assert.equal(result.data.moved, stackSize + 1);
+    assert.equal(calls, 1);
+    const tooLarge = await f.run('transfer_item', { position: p, direction: 'withdraw', item_name: 'test_item', count: 4097 });
+    assert.equal(tooLarge.success, false); assert.equal(calls, 1);
+  }
+  const f = fixture(), item = f.addItem('dirt', 200);
+  const slots = [{ ...item }, null];
+  const w = { slots, inventoryStart: 1, inventoryEnd: 2, withdraw: async (_type, _meta, n) => {
+    assert.equal(n, 20); slots[0].count -= n; slots[1] = { ...item, count: n };
+  } };
+  windowFixture(f, 'chest', w);
+  assert.equal((await f.run('transfer_item', { position: { x: 1, y: 64, z: 0 }, direction: 'withdraw', item_name: 'dirt', count: 20, allow_partial: true })).data.moved, 20);
 });
 
 test('use_item 为盾牌和剪刀选择不同 API，不虚报使用效果', async () => {

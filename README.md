@@ -2,7 +2,13 @@
 
 Minecraft Java Edition AI 玩伴。Node.js 负责游戏控制，Python Agent 负责模型与工具调用。详细配置、认证、接口和游戏验收见 [Minecraft Bot 文档](minecraft-bot/README.md)。
 
+容器整理工具`sort_container`可在指定箱子、陷阱箱或木桶内合并完全兼容的物品堆并按名称排序，空槽放最后；不借背包空间、不丢弃。出库和入库Skill在每次访问中发生实际存取后，离箱前最多整理一次；无转移则跳过。重启Node后在项目根目录运行`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-container-sort.ps1 -Player ArmothRain -X 10 -Y 64 -Z 8`，将坐标替换为Bot可交互的容器位置。详细流程和游戏内验收见[容器指南](docs/container-management.md)。
+
 日志的级别、请求 ID、脱敏规则和常见错误码排查见 [日志与诊断说明](docs/logging.md)。
+
+已知兼容问题（未修复）：当前依赖在原版 1.21.1 中读取含喷溅型粗制药水的箱子可能导致 `open_container` 超时，本地已发现药水协议字段不匹配。复现记录、验证范围及临时处理见[容器管理指南的已知问题](docs/container-management.md#已知问题原版-1211-药水导致开箱超时未修复)。
+
+接收入库时Bot用普通聊天邀请玩家丢物，同一玩家说“结束”“丢完了”“好了”等可提前结束等待并开始入库；“停止”取消整个任务。不回复仍会在最长等待时间后继续。修改后重启Node和Python，详细规则见[容器管理](docs/container-management.md)。
 
 查看 [现有工具使用指南](docs/tools-guide.md)：列出游戏工具的能力、参数示例、前置条件、数量/距离限制、组合流程及常见错误。
 
@@ -18,9 +24,12 @@ Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持�
 
 工具目录以 Node 运行时 `GET /api/tools` 为准，Python Skill 目录通过 `GET /api/agent/skills` 查询。
 
+自然语言每次选择 Skill 只消耗整轮工具预算的1次，内部 Tool 不再扣 `TASK_MAX_TOOL_CALLS`；每个 Skill 仍受独立 `SKILL_MAX_TOOL_CALLS`（默认192、最大192）、总超时及取消约束，真实调用记录保留。重启 Python 即生效，新变量可按需写入自己的配置。脚本/HTTP 的 `max_tool_calls` 保持原行为，详见[执行预算](docs/task-runtime.md#6-兜底与质量属性)。
+
 容器管理第一步已实现[登记与分类](docs/container-management.md)：`register_containers`支持scan重新观察、list查看历史、assign指定用途；双箱去重，按非空槽位严格超过50%分类。只记忆位置和用途，不搬运或重排。重启两端后说“记住附近箱子分别存放什么”，或运行`.\scripts\test-container-registration.ps1 -Player ArmothRain -Action scan`。记录在`data/minemate-containers.sqlite3`；换存档请更换Python的`CONTAINER_WORLD_ID`，不要用LAN端口区分世界。自动化与实际Minecraft验收分别记录。
-容器管理第二步已实现多物品出库：说“从箱子取出3个铁锭和20个煤炭”，优先走`withdraw_items`，实时开箱后用`transfer_item`按16个分批取出；不足时报告已取部分，不丢弃或整理箱子。测试脚本为`.\scripts\test-container-withdraw.ps1 -Player ArmothRain -Item 'iron_ingot=3;coal=20'`。
-容器管理第二步已实现多物品出库：说“从箱子取出3个铁锭和20个煤炭”，优先走`withdraw_items`，实时开箱后用`transfer_item`按16个分批取出；不足时报告已取部分，不丢弃或整理箱子。测试脚本为`.\scripts\test-container-withdraw.ps1 -Player ArmothRain -Item 'iron_ingot=3;coal=20'`。
+容器管理第二步已实现多物品出库：说“从箱子取出3个铁锭和20个煤炭”，优先走`withdraw_items`，实时开箱后用`transfer_item`按需求与真实背包容量尽量一次取足；不足时报告已取部分，不丢弃，发生实际取出后离箱前整理。测试脚本为`.\scripts\test-container-withdraw.ps1 -Player ArmothRain -Item 'iron_ingot=3;coal=20'`。
+
+容器管理第三步已实现[分类入库](agent/skills/deposit_items/SKILL.md)：`deposit_items`支持接收窗口内的新丢物（原有数量保留）、指定背包清单、源箱分批搬运。先登记同类目标箱，满箱换箱，实际存取后离箱前最多整理一次，剩余物品留背包并如实报告；不丢弃。重启两端后说“把背包中的20个铁锭入库”，或运行`.\scripts\test-container-deposit.ps1 -Player ArmothRain -Mode receive -ReceiveSeconds 15`，等游戏接收提示后再丢物。“新放的箱子”使用`source_selection=new`比较附近容器与既有容器记忆，只选唯一未记录且不占旧位置的源箱；有歧义先问坐标。请先登记仓库再放新源箱，可用`-Mode container -NewSource`无模型测试。源箱与背包模式、工具顺序及游戏验收见[容器指南](docs/container-management.md)和[入库SOP](agent/skills/deposit_items/SOP.md)。
 
 物品和方块名称不再由 Python 维护静态别名。涉及资源的自然语言请求会先调用 Node.js 的 `resolve_resource`，从当前 Mineflayer 运行时 registry（包括已加载的模组内容）返回候选；候选不唯一时先澄清，复杂任务由 Planner/Executor 运行时处理，支持优先路由已注册 Skill。
 

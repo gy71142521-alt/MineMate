@@ -10,6 +10,7 @@ async function interact(ctx, p, type, use) {
 }
 function registerInteraction(registry) {
   require('./containers').registerContainers(registry);
+  require('./sort')(registry);
   for (const type of ['workbench', 'furnace', 'container']) {
     registry.register({ name: `open_${type}`, description: `打开并检查 ${type} 窗口后关闭；只返回可序列化快照，不保留窗口句柄。`, parameters: object({
       position: describe(position, `要打开的 ${type} 方块整数坐标 {x,y,z}。`),

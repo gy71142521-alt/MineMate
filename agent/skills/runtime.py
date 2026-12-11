@@ -1,5 +1,8 @@
 import copy
 import json
+import asyncio
+import re
+from contextlib import contextmanager
 
 from app.execution.manager import ExecutionContext, ExecutionError, TaskManager, evidence
 from app.llm_client import LLMError
@@ -11,8 +14,21 @@ from .registry import SkillRegistry
 class SkillRuntime:
     """Skill 只拿到受限的工具入口，不持有 Minecraft 连接或裸 HTTP 客户端。"""
 
-    def __init__(self, execution: ExecutionContext):
+    def __init__(self, execution: ExecutionContext, *, receipt_windows=None, player: str = ""):
         self._execution = execution
+        self._receipt_windows = receipt_windows if receipt_windows is not None else {}
+        self._player = player.lower()
+
+    @contextmanager
+    def receiving(self):
+        """只在本次接收窗口内接受结束信号，取消/异常时也清理。"""
+        finished = asyncio.Event()
+        self._receipt_windows[self._player] = finished
+        try:
+            yield finished
+        finally:
+            if self._receipt_windows.get(self._player) is finished:
+                self._receipt_windows.pop(self._player, None)
 
     async def call(self, name: str, arguments: dict, *, operation_id: str, wait_seconds: float = 90) -> dict:
         return await self._execution.call(name, arguments, operation_id=operation_id, wait_seconds=wait_seconds)
@@ -29,6 +45,19 @@ class SkillManager:
     def __init__(self, registry: SkillRegistry, executor: TaskManager):
         self.registry, self.executor = registry, executor
         self._names: dict[str, str] = {}
+        self._receipt_windows: dict[str, asyncio.Event] = {}
+
+    def finish_receipt(self, player: str, message: str) -> bool:
+        text = re.sub(r"[\s\u200b-\u200f\u2060-\u206f\ufeff。！!，,.？?]", "", message)
+        if text not in {"结束", "结束了", "结束接收", "结束等待", "停止接收", "不用等了", "不等了",
+                        "好了", "好啦", "丢完了", "我丢完了", "扔完了", "给完了", "放完了", "放好了",
+                        "就这些", "就这些了"}:
+            return False
+        event = self._receipt_windows.get(player.lower())
+        if event is None:
+            return False
+        event.set()
+        return True
 
     async def submit(self, request: SkillRequest) -> dict:
         skill = self.registry.get(request.skill)
@@ -39,7 +68,7 @@ class SkillManager:
                 raise LLMError(409, "SKILL_TOOL_UNAVAILABLE", "该 Skill 依赖的游戏工具尚未注册。")
 
         async def program(execution: ExecutionContext) -> None:
-            runtime = SkillRuntime(execution)
+            runtime = SkillRuntime(execution, receipt_windows=self._receipt_windows, player=request.player)
             before = await runtime.snapshot()
             if before.get("availability", {}).get("player") != "available" or before.get("player", {}).get("alive") is False:
                 raise ExecutionError("BOT_NOT_READY")

@@ -129,7 +129,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - `pending` 导航通过 `get_movement_task(task_id)` 等待原任务，禁止反复启动相同导航。`smelt_item(start)` 的后台续接只启动一次，再有界 status/take；停止不会撤回已投入的原料/燃料。
 - 后台任务使用 Node 的 `instanceId + generation + leaseId`。`tools/session.js` 管理整任务控制权与 30 秒心跳失效；停止、死亡、换维度和断线撤销。旧实例/旧租约的清理不得影响新任务。现有接口可不传租约，但修改操作不能插入正在持有租约的任务。
 - Node 租约的正常 `release` 是同一个 Agent Runtime 任务中 Skill/后台子任务间的交接，不得递增 `generation`；否则随后合法的 Node 工具会被误判为 `STALE_TASK`。显式取消、租约过期、死亡/重生/断线仍须撤销任务并使旧 generation 失效。
-- 同一请求 ID 的工具回执最多保留 10 分钟，最多 512 项；后台任务记录为内存中最多 64 项。结果不确定时查询原回执和最新状态，禁止盲目重发副作用；服务重启不自动恢复任务，也不提供跨重启的持久幂等保证。
+- 同一请求 ID 的工具回执最多保留 10 分钟，最多 1024 项；后台任务记录为内存中最多 64 项。结果不确定时查询原回执和最新状态，禁止盲目重发副作用；服务重启不自动恢复任务，也不提供跨重启的持久幂等保证。
 - 前序结果引用只允许 `$ref: {step, path}` 指向已完成步骤的 JSON 字段/数组索引；替换后重新按 Node Schema 校验。禁止 eval、表达式或访问对象属性。
 - 工具完成不等于最终目标完成。第一版后台验证仅支持显式背包数量/增量条件；没有验证条件时返回 `finished_unverified`，不得标成 `completed`。
 - 本机 API 为可信调用方使用，租约是协调机制，不是身份认证。后台执行器运行单个 Python 服务进程，不启动多 worker；新增规划能力前先通过 `docs/tasks/task007-preparation.md` 的游戏验收。
@@ -143,6 +143,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - SKILL.md 的 YAML `name` 仅使用小写字母、数字和连字符，例如 `explore-and-find`；Python 包名及现有 API 注册名继续使用下划线，例如 `explore_and_find`，在说明中明确对应关系。
 - 通过 `SkillRuntime.call()` 调用工具，每次逻辑操作提供唯一 `operation_id`，根据最新 Node 目录再次验证。重复同 ID 只复用结果，不重复副作用；参数变化则拒绝。同一 Skill 的工具串行执行，轮询必须有调用次数和时间上限。
 - Skill 与显式后台工具序列共用 `TaskManager` 的执行槽、租约、心跳、账本、回执与取消；禁止另建争用 Bot 的独立任务队列。Skill 不得创建脱离执行器生命周期的后台任务，不得绕过 ToolClient 操作 Minecraft。
+- Runtime预算与Skill内部预算分开：整轮TASK_MAX_TOOL_CALLS只计直接Tool及Skill选择，每次Skill计1次（含失败尝试）。自然语言每个Skill使用独立SKILL_MAX_TOOL_CALLS（默认192，1～192），不得再分配整轮剩余次数或把内部calls累加到整轮。内部轮询/满包恢复仍由TaskManager真实记账并限额，保留calls/steps/错误、超时、取消与租约；脚本/HTTP的max_tool_calls合同不变。修改须覆盖小整轮预算下真实Skill执行、多Skill后继续Tool、失败计数和内部CALL_LIMIT回归。
 - Skill拾取容量恢复统一由ExecutionContext处理：仅collect_item明确返回INVENTORY_FULL时调用InventoryPolicy让LLM选择，再复用原drop_item与原拾取；不从头重启Skill，不逐个正常工具调用LLM。每Skill最多3轮、每轮最多4次丢弃，消耗原调用预算，保留原租约/账本/幂等；整批校验且执行前复读库存，过期选择/模型失败/uncertain/取消/断线不得继续副作用。SkillRequest.goal携带当前用户目标，HTTP脚本省略时使用Skill参数；这是满包异常恢复，不是另一套Planner。
 - `execute()` 返回的数据不是成功凭证。`verify()` 必须对实际执行前后快照检查所有 `success_criteria`，提供结构化证据；失败或不确定结果不得标为 completed。Skill 内部使用确定性程序，不逐个工具调用 LLM。
 - 同一玩家的 `request_id` 在后台工具任务和 Skill 中共享幂等范围，最多保留 64 个内存记录。停止、死亡、换维度、断线和 Node 重启后，不得续跑失效租约；不提供跨重启自动恢复。
@@ -162,10 +163,13 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 
 ## 12. 记忆与上下文（Memory）
 
+- deposit_items的container模式支持source_position或source_selection=new二选一。自然语言“新放的箱子”使用后者，以任务开始时同世界/维度ContainerStore记录与inspect_containers实时有界扫描作差集；排除历史ID及任何重叠位置（含双箱扩建、missing/replaced）。唯一未记录候选才复查开箱，多个/无候选或截断/配对未知必须澄清，不能猜最近箱或先scan登记后比较。源箱不自动登记为目的仓库；新指未记录，不证明放置时间或原位重放。保留显式坐标接口、候选证据与原有搬运核验，不增加另一套记忆或游戏逻辑。变更需覆盖旧坐标模式、新源箱唯一/歧义/历史位置重叠、世界维度隔离、真实HTTP回归，游戏验收单独进行。
+
 - 容器结构化记忆独立于对话事件摘要：`agent/app/containers/store.py`保存世界命名空间/维度/规范容器ID、既定/手动用途与观察摘要，不把历史库存当实时事实；CONTAINER_WORLD_ID由配置指定，LAN不能可靠识别存档，换存档须更换。默认data/minemate-containers.sqlite3，单世界/维度最多256条，不提交数据库。
 - 第一阶段register_containers在同名Skill目录，复用原TaskManager/租约/导航/开箱，scan重新观察、list仅历史、assign设置用途；不搬运/丢弃/重排/自动监控。Node interaction/classification.js是仓库分类规则唯一实现，明确分类先于runtime属性，以非空槽位严格>50%判主类，否则mixed，空箱unclassified。手动用途优先；用途与当前内容推断分离，不因取空自动丢用途。
-- 第二阶段withdraw_items在同名Skill目录，复用登记ContainerStore和同一TaskManager；每个物品先由Node resolve_resource/classify_container_item解析，按登记category优先但必须逐箱open_container实时读取，再用transfer_item单次≤16分批withdraw并核对inventoryDelta。缺口保留已取部分并返回ITEMS_INSUFFICIENT，不丢弃/整理/回滚；历史库存不当事实，未知/uncertain/取消/断线不重发，未登记世界不全局搜索。
-- 第二阶段withdraw_items在同名Skill目录，复用登记ContainerStore和同一TaskManager；每个物品先由Node resolve_resource/classify_container_item解析，按登记category优先但必须逐箱open_container实时读取，再用transfer_item单次≤16分批withdraw并核对inventoryDelta。缺口保留已取部分并返回ITEMS_INSUFFICIENT，不丢弃/整理/回滚；历史库存不当事实，未知/uncertain/取消/断线不重发，未登记世界不全局搜索。第一阶段与本阶段均需更新Skill目录、SOP、脚本和真实游戏验收。
+- 第二阶段withdraw_items在同名Skill目录，复用登记ContainerStore和同一TaskManager；每个物品先由Node resolve_resource/classify_container_item解析，按登记category优先但必须逐箱open_container实时读取，再用transfer_item按需求和真实兼容背包容量尽量一次withdraw（count≤4096）并核对inventoryDelta。缺口保留已取部分并返回ITEMS_INSUFFICIENT，不丢弃/整理/回滚；历史库存不当事实，未知/uncertain/取消/断线不重发，未登记世界不全局搜索。
+- 第三阶段deposit_items在同名Skill目录，复用同一ContainerStore/TaskManager/租约/账本：receive记录背包基线后用announce_item_receipt发送固定接收提示，只存有界窗口内新增量；inventory仅明确清单；container从指定源箱按清单先尽量装满可用背包再分类入库，支持多物品同趟、空间释放后再取下一趟，源箱完整ID（含双箱）不可作目标。同类目标必须已登记，满箱换箱，无同类用途不擅自分配空/混合箱。每次transfer_item传allow_partial/retain_count/expected_container_id，旧参数默认合同保持；Node检查实际变体兼容容量与双方增减，Skill重开目标箱独立验证并保留原有名称数量。每个发生实际存取的箱子离开前最多调用一次sort_container，无转移跳过；整理确定失败保留搬运结果并记录，未知/uncertain/取消后不重发、不丢弃、不继续副作用。逐次回执在原账本，进度按物品/方向聚合、实际转移计数独立，遵守16KiB数据上限；每种≤4096、≤8种、单次≤96存取且仍受总调用/时间限制。文档/测试必须区分自动化与Minecraft真实验收，见docs/container-management.md。
+- 独立整理工具 `sort_container` 位于 `minecraft-bot/src/tools/interaction/sort.js`，由 Node 工具注册表统一暴露；出库/入库Skill在发生实际存取的箱子离开前最多调用一次，也可直接由Agent调用。仅支持普通箱、陷阱箱、木桶（含可识别双箱），只在容器槽位内用官方 `bot.clickWindow`；按名称排序、空槽置后，并只合并 name/type/metadata/NBT/components/removedComponents/stackSize 完全一致且未满的堆叠。不同属性同名物品只相邻、不合并；按物品真实 stackSize 处理，不借用背包空间、不丢弃、不导航。每次点击前后校验窗口快照，结束后重开容器核验总量、背包不变、游标为空及布局；异常/取消可能已部分整理，最多尝试把当前游标放回本次来源空槽，返回 uncertain 时不得盲目重试。默认点击预算512（1～1024）且受共享工具超时约束。新增/修改容器工具须补 Node 全量测试及 PowerShell/HTTP 回环覆盖，Minecraft验收单独记录。
 - Node inspect_containers只读已加载位置，半径≤16、逻辑容器≤16，双箱按相配facing/type状态归一，边界未知不伪造单箱；open_container保留旧items字段并追加容量/身份/分类，读取后关闭窗口。未扫描到不等于消失，须已加载直接复查才标missing，未知为unavailable，结构变更旧ID为replaced。不追踪搬家；未知结果不重发。改动运行全部旧测试和容器专项/真实HTTP物理模拟，Minecraft验收单独进行，见docs/container-management.md。
 
 - 会话事件日志是唯一真源：`turn/*`、`step/*`、`user/message`、`assistant/message`、`tool/call`、`tool/result` 与 `compaction/*` 仅追加；LLM 消息历史必须由 `Session.derive_messages()` 派生，禁止再维护第二份对话历史。
@@ -178,6 +182,8 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - 记忆当前只在 `TOOL_CALLING_ENABLED=true` 的 Tool Calling 路径生效；旧意图模式保持原行为，若要接入必须先设计其上下文格式与回滚策略。
 
 ## 13. 任务执行运行时（TaskRuntime）
+
+- 入库receive窗口使用 `SkillRuntime.receiving()` 注册按请求玩家隔离的短期结束事件；只在窗口内由 `/api/agent/steer` 识别完整短句“结束/丢完了/好了/停止接收”等并唤醒等待，异常/取消后清理。该信号仅结束等待并转入库存核验/入库，不取消整个任务、不进入普通steering队列、不调用LLM；固定“停止”仍走全任务取消。Node聊天层允许该类短句在无自然语言在途请求时探测后台脚本启动的接收Skill，未接受才回退普通聊天。开始邀请使用口语化普通聊天，不发送带[MineMate]标签的内部流程提示。最多等待receive_seconds，结束后只计算真实已入包新增量，保留原有背包基线。
 
 - 自然语言入口采用 Skill 优先：Planner 与 Executor 使用相同的动态工具视图，`execute_skill` 排在首位；已注册对应 Skill 时隐藏原生 `craft_item`/`find_block`，原生 `smelt_item` 仅暴露 status/take。Runtime 拦截旧记忆输出的这些替代入口，回填 `SKILL_REQUIRED` 而不执行；不把旧参数自动转换成 Skill 参数。按资源数量采集、类型搜索和整体熔炼由提示词/工具描述优先路由 Skill；精确坐标挖掘、战斗索敌、放置、独立熔炉补料/取出继续可用。视图不得修改完整 Node 目录或影响 Skill 内部调用；未注册 Skill 不隐藏工具，legacy/固定聊天/HTTP 接口保持兼容。修改该策略需覆盖真实 Node 目录契约、direct/plan、旧调用拦截和前置工作台放置测试。
 - Skill 终态交给 Runtime 前必须等待 `TaskManager` 的 `_run()` finally 完成租约释放；`ExecutionContext.finish()` 先写 `completed`、后释放 Node 控制权，禁止下一步在此窗口内直接发送修改操作，否则可能收到 `BUSY`。取消/超时仍按原流程清理并保留不确定结果。

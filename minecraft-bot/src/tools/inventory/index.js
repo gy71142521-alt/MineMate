@@ -16,6 +16,12 @@ async function consume(ctx, name) {
   return state(after.count < before.count ? 'completed' : 'uncertain', { item: name, before, after });
 }
 function registerInventory(registry) {
+  registry.register({ name: 'announce_item_receipt', description: '入库接收开始时用口语化聊天邀请玩家丢物品，告诉玩家丢完可说“结束”；不执行拾取/丢弃或改背包，窗口由deposit_items管理。',
+    parameters: object({ seconds: describe(number(1, 60, true), '当前入库接收窗口秒数（1-60）。') }),
+    async execute(ctx, a) {
+      await ctx.step(() => ctx.bot.chat(`好呀，丢给我吧！丢完跟我说“结束”就行，我最多等你${a.seconds}秒。`));
+      return state('completed', { announced: true, seconds: a.seconds });
+    } });
   registry.register({ name: 'equip_item', description: '装备指定背包物品并验证装备槽。',
     parameters: object({
       item_name: describe(text, '要装备的背包物品真实名称。'),

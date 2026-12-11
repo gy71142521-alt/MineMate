@@ -101,6 +101,8 @@ Skill 的 `execute(runtime, parameters)` 返回普通 JSON 对象；`verify(para
 
 请求体最多 16 KiB，执行总时限默认 300 秒、最大 600 秒，工具调用默认 96 次、最大 192 次；单次等待最多 180 秒，轮询也消耗调用预算。与显式后台任务共用单执行槽和最多 64 条内存记录；不排队、不自动抢占、不跨重启恢复。相同玩家/request_id 重复提交返回原记录，内容或请求种类不同则 REQUEST_CONFLICT。
 
+以上是直接 Skill HTTP/脚本请求的预算。自然语言 Runtime 每次选择 Skill 只计整轮 `TASK_MAX_TOOL_CALLS` 的1次，内部工具不扣整轮次数；每个 Skill 独立使用 `SKILL_MAX_TOOL_CALLS`（默认192、范围1～192），不使用整轮剩余次数。内部轮询、满包恢复继续计真实调用并受 Skill 上限/总超时约束，结果中的 `calls`/`steps` 不变。修改后重启 Python；详见[任务执行预算](../task-runtime.md#6-兜底与质量属性)。
+
 ## 已知风险及后续解决方案
 
 以下记录阶段 B～F 的风险方案。阶段 B 搜索、C 采集、D 合成及 E 熔炼已实现；LLM Skill 选择仍按阶段 F 推进，不依赖 Memory。

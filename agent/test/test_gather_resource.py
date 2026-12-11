@@ -153,7 +153,7 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         return [name for name, _ in self.node.calls]
 
     async def test_registry_and_strict_parameters(self):
-        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein", "chop_tree", "register_containers", "withdraw_items"])
+        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein", "chop_tree", "register_containers", "withdraw_items", "deposit_items"])
         for args in ({"count": 0}, {"count": 257}, {"count": True}, {"count": "2"}, {"search_radius": 17},
                      {"max_blocks": 65}, {"resource": "\n"}, {"block_name": ""}, {"shell": "run"}):
             with self.subTest(args=args), self.assertRaises(LLMError):

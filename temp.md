@@ -1,465 +1,90 @@
-PS D:\桌面\MineMate> .\scripts\test-chop-tree.ps1 -Player ArmothRain
-[Skill] execution_id=4b092d4c17314d8998857a0fc7498870 skill=chop_tree
-[Skill] status=running stage= inventory= mined=1 climbs= cleared= calls=0
-[Skill] status=failed stage=incomplete inventory=0 mined=0 climbs=0 cleared=0 calls=3
-{
-    "execution_id":  "4b092d4c17314d8998857a0fc7498870",
-    "player":  "ArmothRain",
-    "request_id":  "tree-cd706495c3a04027b056cda99dadbb5f",
-    "skill":  "chop_tree",
-    "success":  false,
-    "status":  "failed",
-    "data":  {
-                 "stage":  "incomplete",
-                 "tree":  {
-                              "status":  "completed",
-                              "root":  {
-                                           "x":  -3,
-                                           "y":  -60,
-                                           "z":  89
-                                       },
-                              "blockName":  "birch_log",
-                              "itemName":  "birch_log",
-                              "height":  6,
-                              "trunk":  [
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -60,
-                                                                 "z":  89
-                                                             }
-                                            },
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -59,
-                                                                 "z":  89
-                                                             }
-                                            },
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -58,
-                                                                 "z":  89
-                                                             }
-                                            },
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -57,
-                                                                 "z":  89
-                                                             }
-                                            },
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -56,
-                                                                 "z":  89
-                                                             }
-                                            },
-                                            {
-                                                "name":  "birch_log",
-                                                "position":  {
-                                                                 "x":  -3,
-                                                                 "y":  -55,
-                                                                 "z":  89
-                                                             }
-                                            }
-                                        ],
-                              "bounds":  {
-                                             "min":  {
-                                                         "x":  -3,
-                                                         "y":  -60,
-                                                         "z":  89
-                                                     },
-                                             "max":  {
-                                                         "x":  -3,
-                                                         "y":  -55,
-                                                         "z":  89
-                                                     }
-                                         },
-                              "ground":  {
-                                             "name":  "dirt",
-                                             "position":  {
-                                                              "x":  -3,
-                                                              "y":  -61,
-                                                              "z":  89
-                                                          }
-                                         },
-                              "hasLeaves":  true,
-                              "shape":  "single_column",
-                              "complete":  true,
-                              "distance":  1.5028443142642725,
-                              "scanned":  56,
-                              "candidatesTruncated":  false,
-                              "rejected":  [
+========== 本次启动 ==========
+[启动器] 已启动进程 PID=14876，请查看下方服务日志。
+[MineMate] 正在连接服务器 127.0.0.1:25565（认证：offline）...
+[HTTP] API 服务已启动：http://127.0.0.1:3000
+[MineMate] 成功进入游戏
+[Movement] 寻路已就绪：禁止挖掘、放置方块和搭柱
+[MineMate] 已发送回复
+[Chat] ArmothRain: 你看一下周围的箱子，是我们的仓库
+[Tools] 开始 inspect_containers
+[Tools] 结束 inspect_containers：completed
+[Tools] 开始 inspect_block
+[Tools] 结束 inspect_block：completed
+[Movement] 已取消当前移动任务
+[Tools] 开始 open_container
+[Tools] open_container 失败 code=TIMEOUT request=b9549f3a494d46f9b0b68a6742b54c2f_3 detail=工具执行超时，结果需要重新查询。
+[Movement] 已取消当前移动任务
+[Tools] 开始 inspect_containers
+[Tools] 结束 inspect_containers：completed
+[Tools] 开始 inspect_block
+[Tools] 结束 inspect_block：completed
+[Movement] 已取消当前移动任务
+[Tools] 开始 open_container
+[Tools] open_container 失败 code=TIMEOUT request=cdcc5eebcfea4f09a97960232ea32266_3 detail=工具执行超时，结果需要重新查询。
+[Movement] 已取消当前移动任务
+[Movement] 已取消当前移动任务
+[Tools] 开始 open_container
+[启动器] 正在停止服务进程…
 
-                                           ],
-                              "source":  "runtime_registry_loaded_column"
-                          },
-                 "item_name":  "birch_log",
-                 "dimension":  "overworld",
-                 "initial_count":  13,
-                 "current_count":  0,
-                 "mined":  [
+[启动器] PID=14876 已退出，退出码=1。
 
-                           ],
-                 "scaffolds":  [
 
-                               ],
-                 "clear_budget":  64,
-                 "cleared_blocks":  0,
-                 "route_steps":  1,
-                 "climbs":  0,
-                 "climb_rounds":  0,
-                 "tree_check":  null,
-                 "failure":  "NO_SUPPORT"
-             },
-    "error":  {
-                  "code":  "NO_SUPPORT",
-                  "message":  "æ§è¡æªç¡®è®¤æææ»¡è¶³ï¼è¯·æçæ§è¡è®°å½ä¸æ¸¸æç°åºï¼ªèªå¨éè¯ã"
-              },
-    "verification":  null,
-    "steps":  [
-                  {
-                      "request_id":  "4b092d4c17314d8998857a0fc7498870_1",
-                      "tool":  "inspect_tree",
-                      "arguments":  {
-                                        "radius":  16,
-                                        "max_height":  32
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_tree",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "root":  {
-                                                               "x":  -3,
-                                                               "y":  -60,
-                                                               "z":  89
-                                                           },
-                                                  "blockName":  "birch_log",
-                                                  "itemName":  "birch_log",
-                                                  "height":  6,
-                                                  "trunk":  [
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -60,
-                                                                                     "z":  89
-                                                                                 }
-                                                                },
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -59,
-                                                                                     "z":  89
-                                                                                 }
-                                                                },
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -58,
-                                                                                     "z":  89
-                                                                                 }
-                                                                },
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -57,
-                                                                                     "z":  89
-                                                                                 }
-                                                                },
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -56,
-                                                                                     "z":  89
-                                                                                 }
-                                                                },
-                                                                {
-                                                                    "name":  "birch_log",
-                                                                    "position":  {
-                                                                                     "x":  -3,
-                                                                                     "y":  -55,
-                                                                                     "z":  89
-                                                                                 }
-                                                                }
-                                                            ],
-                                                  "bounds":  {
-                                                                 "min":  {
-                                                                             "x":  -3,
-                                                                             "y":  -60,
-                                                                             "z":  89
-                                                                         },
-                                                                 "max":  {
-                                                                             "x":  -3,
-                                                                             "y":  -55,
-                                                                             "z":  89
-                                                                         }
-                                                             },
-                                                  "ground":  {
-                                                                 "name":  "dirt",
-                                                                 "position":  {
-                                                                                  "x":  -3,
-                                                                                  "y":  -61,
-                                                                                  "z":  89
-                                                                              }
-                                                             },
-                                                  "hasLeaves":  true,
-                                                  "shape":  "single_column",
-                                                  "complete":  true,
-                                                  "distance":  1.5028443142642725,
-                                                  "scanned":  56,
-                                                  "candidatesTruncated":  false,
-                                                  "rejected":  [
+========== 本次启动 ==========
+[启动器] 已启动进程 PID=18332，请查看下方服务日志。
+INFO:     Started server process [29136]
 
-                                                               ],
-                                                  "source":  "runtime_registry_loaded_column"
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "4b092d4c17314d8998857a0fc7498870_2",
-                      "tool":  "inspect_mining_sources",
-                      "arguments":  {
-                                        "item_name":  "birch_log",
-                                        "block_name":  "birch_log",
-                                        "max_results":  16
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "inspect_mining_sources",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "item":  "birch_log",
-                                                  "sources":  [
-                                                                  {
-                                                                      "name":  "birch_log"
-                                                                  }
-                                                              ],
-                                                  "available":  true,
-                                                  "truncated":  false,
-                                                  "source":  "runtime_registry",
-                                                  "lootRulesVerified":  false
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  null,
-                      "after":  null
-                  },
-                  {
-                      "request_id":  "4b092d4c17314d8998857a0fc7498870_3",
-                      "tool":  "excavate_region_batch",
-                      "arguments":  {
-                                        "bounds":  {
-                                                       "min":  {
-                                                                   "x":  -3,
-                                                                   "y":  -60,
-                                                                   "z":  89
-                                                               },
-                                                       "max":  {
-                                                                   "x":  -3,
-                                                                   "y":  -55,
-                                                                   "z":  89
-                                                               }
-                                                   },
-                                        "phase":  "enter",
-                                        "entry_position":  {
-                                                               "x":  -3,
-                                                               "y":  -60,
-                                                               "z":  89
-                                                           },
-                                        "max_blocks":  4,
-                                        "max_steps":  16,
-                                        "target_block":  "birch_log",
-                                        "max_target_blocks":  6,
-                                        "max_clear_blocks":  64,
-                                        "max_place_blocks":  0
-                                    },
-                      "status":  "completed",
-                      "result":  {
-                                     "success":  true,
-                                     "tool":  "excavate_region_batch",
-                                     "data":  {
-                                                  "status":  "completed",
-                                                  "bounds":  {
-                                                                 "min":  {
-                                                                             "x":  -3,
-                                                                             "y":  -60,
-                                                                             "z":  89
-                                                                         },
-                                                                 "max":  {
-                                                                             "x":  -3,
-                                                                             "y":  -55,
-                                                                             "z":  89
-                                                                         }
-                                                             },
-                                                  "done":  false,
-                                                  "remaining":  6,
-                                                  "steps":  1,
-                                                  "phase":  "enter",
-                                                  "entryReached":  false,
-                                                  "entryPosition":  {
-                                                                        "x":  -3,
-                                                                        "y":  -60,
-                                                                        "z":  89
-                                                                    },
-                                                  "dugBlocks":  [
+INFO:     Waiting for application startup.
 
-                                                                ],
-                                                  "placedBlocks":  [
+2026-12-11 15:15:04 INFO    minemate.http [rid=-] [Agent] 服务启动 host=127.0.0.1 port=8000 node=http://127.0.0.1:3000 tool_calling=True memory=True log_level=INFO
 
-                                                                   ],
-                                                  "position":  {
-                                                                   "x":  -2.4996561365123293,
-                                                                   "y":  -60,
-                                                                   "z":  87.58289130579666
-                                                               },
-                                                  "error":  {
-                                                                "code":  "NO_SUPPORT",
-                                                                "message":  "çæ è
-                                                                                 ä¸æ²¡æå¯é
-                                                                                          ä¸æ ¼æ¯æã"
-                                                            },
-                                                  "completion_scope":  "excavation_batch",
-                                                  "pickupVerified":  false,
-                                                  "sequence":  {
-                                                                   "pattern":  "front_slice_serpentine",
-                                                                   "entrySide":  "north",
-                                                                   "widthStart":  "min",
-                                                                   "cursor":  0,
-                                                                   "total":  6,
-                                                                   "slices":  1,
-                                                                   "nextTarget":  {
-                                                                                      "x":  -3,
-                                                                                      "y":  -55,
-                                                                                      "z":  89
-                                                                                  }
-                                                               },
-                                                  "targetHistory":  [
+INFO:     Application startup complete.
 
-                                                                    ]
-                                              },
-                                     "error":  null
-                                 },
-                      "before":  {
-                                     "timestamp":  1796196305136,
-                                     "availability":  {
-                                                          "player":  "available",
-                                                          "inventory":  "available",
-                                                          "nearbyEntities":  "available",
-                                                          "nearbyBlocks":  "available"
-                                                      },
-                                     "player":  {
-                                                    "position":  {
-                                                                     "x":  -2.4996561365123293,
-                                                                     "y":  -60,
-                                                                     "z":  87.58289130579666
-                                                                 },
-                                                    "health":  20,
-                                                    "food":  20,
-                                                    "experienceLevel":  0,
-                                                    "dimension":  "overworld",
-                                                    "alive":  true,
-                                                    "movement":  {
-                                                                     "active":  false,
-                                                                     "type":  null,
-                                                                     "taskId":  null
-                                                                 }
-                                                },
-                                     "inventory":  [
-                                                       {
-                                                           "name":  "raw_iron",
-                                                           "count":  48,
-                                                           "slot":  9
-                                                       },
-                                                       {
-                                                           "name":  "diamond_pickaxe",
-                                                           "count":  1,
-                                                           "slot":  10
-                                                       },
-                                                       {
-                                                           "name":  "spruce_log",
-                                                           "count":  6,
-                                                           "slot":  11
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  25,
-                                                           "slot":  12
-                                                       },
-                                                       {
-                                                           "name":  "spruce_sapling",
-                                                           "count":  1,
-                                                           "slot":  13
-                                                       },
-                                                       {
-                                                           "name":  "netherite_axe",
-                                                           "count":  1,
-                                                           "slot":  36
-                                                       },
-                                                       {
-                                                           "name":  "birch_log",
-                                                           "count":  13,
-                                                           "slot":  37
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  38
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  39
-                                                       },
-                                                       {
-                                                           "name":  "dirt",
-                                                           "count":  5,
-                                                           "slot":  40
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  41
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  42
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  43
-                                                       },
-                                                       {
-                                                           "name":  "cobblestone",
-                                                           "count":  64,
-                                                           "slot":  44
-                                                       }
-                                                   ]
-                                 },
-                      "after":  null
-                  }
-              ],
-    "calls":  3,
-    "created_at":  1796196304.8995037,
-    "updated_at":  1796196305.1895657
-}
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+
+2026-12-11 15:15:09 INFO    minemate.http [rid=e8dcfff7] [HTTP] /api/agent/message 开始 player=ArmothRain message_len=16 generation=None
+
+2026-12-11 15:15:09 INFO    minemate.agent [rid=e8dcfff7] [Agent] 开始处理 player=ArmothRain message_len=16 tool_mode=True
+
+2026-12-11 15:15:09 INFO    minemate.memory [rid=e8dcfff7] [Memory] 开始轮次 session=c2aa706de0d24080bacd516b59e53477 turn=0 events=4
+
+2026-12-11 15:15:10 INFO    minemate.orchestration.planner [rid=e8dcfff7] [Planner] mode=direct steps=0 attempt=1
+
+2026-12-11 15:15:11 INFO    minemate.orchestration [rid=e8dcfff7] [Skills] 模型选择 skill=register_containers arguments={"action": "scan", "max_containers": 16, "search_radius": 16} player=ArmothRain call_id=call_00_O6piVwPHJro5AIDnFXP34234
+
+2026-12-11 15:15:11 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=b9549f3a494d46f9b0b68a6742b54c2f tool=inspect_containers request_id=b9549f3a494d46f9b0b68a6742b54c2f_1 call=1
+
+2026-12-11 15:15:11 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=b9549f3a494d46f9b0b68a6742b54c2f tool=inspect_containers request_id=b9549f3a494d46f9b0b68a6742b54c2f_1 success=True status=completed error=TOOL_FAILED elapsed_ms=52
+
+2026-12-11 15:15:11 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=b9549f3a494d46f9b0b68a6742b54c2f tool=inspect_block request_id=b9549f3a494d46f9b0b68a6742b54c2f_2 call=2
+
+2026-12-11 15:15:11 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=b9549f3a494d46f9b0b68a6742b54c2f tool=inspect_block request_id=b9549f3a494d46f9b0b68a6742b54c2f_2 success=True status=completed error=TOOL_FAILED elapsed_ms=14
+
+2026-12-11 15:15:11 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=b9549f3a494d46f9b0b68a6742b54c2f tool=open_container request_id=b9549f3a494d46f9b0b68a6742b54c2f_3 call=3
+
+2026-12-11 15:15:31 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=b9549f3a494d46f9b0b68a6742b54c2f tool=open_container request_id=b9549f3a494d46f9b0b68a6742b54c2f_3 success=False status=None error=TIMEOUT elapsed_ms=20054
+
+2026-12-11 15:15:32 WARNING minemate.execution [rid=e8dcfff7] [Execution] 任务失败 task=b9549f3a494d46f9b0b68a6742b54c2f code=TIMEOUT uncertain=True calls=3
+
+2026-12-11 15:15:32 INFO    minemate.execution [rid=e8dcfff7] [Execution] task=b9549f3a494d46f9b0b68a6742b54c2f status=uncertain
+
+2026-12-11 15:15:33 INFO    minemate.orchestration [rid=e8dcfff7] [Skills] 模型选择 skill=register_containers arguments={"action": "scan", "max_containers": 16, "search_radius": 16} player=ArmothRain call_id=call_00_EE3xzx4QzIfbQhL1RcYM9008
+
+2026-12-11 15:15:33 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=cdcc5eebcfea4f09a97960232ea32266 tool=inspect_containers request_id=cdcc5eebcfea4f09a97960232ea32266_1 call=1
+
+2026-12-11 15:15:33 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=cdcc5eebcfea4f09a97960232ea32266 tool=inspect_containers request_id=cdcc5eebcfea4f09a97960232ea32266_1 success=True status=completed error=TOOL_FAILED elapsed_ms=49
+
+2026-12-11 15:15:33 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=cdcc5eebcfea4f09a97960232ea32266 tool=inspect_block request_id=cdcc5eebcfea4f09a97960232ea32266_2 call=2
+
+2026-12-11 15:15:33 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=cdcc5eebcfea4f09a97960232ea32266 tool=inspect_block request_id=cdcc5eebcfea4f09a97960232ea32266_2 success=True status=completed error=TOOL_FAILED elapsed_ms=12
+
+2026-12-11 15:15:33 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用开始 task=cdcc5eebcfea4f09a97960232ea32266 tool=open_container request_id=cdcc5eebcfea4f09a97960232ea32266_3 call=3
+
+2026-12-11 15:15:53 INFO    minemate.execution [rid=e8dcfff7] [Execution] 工具调用完成 task=cdcc5eebcfea4f09a97960232ea32266 tool=open_container request_id=cdcc5eebcfea4f09a97960232ea32266_3 success=False status=None error=TIMEOUT elapsed_ms=20062
+
+2026-12-11 15:15:53 WARNING minemate.execution [rid=e8dcfff7] [Execution] 任务失败 task=cdcc5eebcfea4f09a97960232ea32266 code=TIMEOUT uncertain=True calls=3
+
+2026-12-11 15:15:53 INFO    minemate.execution [rid=e8dcfff7] [Execution] task=cdcc5eebcfea4f09a97960232ea32266 status=uncertain
+
+[启动器] 正在停止服务进程…
+
+[启动器] PID=18332 已退出，退出码=1。

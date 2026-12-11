@@ -380,7 +380,13 @@ class AgentRuntime:
                              messages: list[dict], memory_turn: MemoryTurn | None,
                              call: ToolCall, arguments: dict) -> None:
         """Dispatch a model-selected Skill through the existing SkillManager."""
-        if self.skill_manager is None:
+        budget_exhausted = state.tool_calls >= self.settings.task_max_tool_calls
+        if not budget_exhausted:
+            # 一次 Skill 选择只消耗一个外层名额；失败尝试同样计数。
+            state.tool_calls += 1
+        if budget_exhausted:
+            result = self._failure("execute_skill", "CALL_LIMIT", "本轮工具和 Skill 调用次数已达到上限。")
+        elif self.skill_manager is None:
             result = self._failure("execute_skill", "SKILLS_NOT_CONFIGURED", "Skill 系统尚未就绪。")
         else:
             try:
@@ -402,7 +408,6 @@ class AgentRuntime:
                     diagnostics.safe_text(request.player, (self.settings.llm_api_key,), 120),
                     diagnostics.safe_text(call.id, (self.settings.llm_api_key,), 120),
                 )
-                remaining_calls = max(1, self.settings.task_max_tool_calls - state.tool_calls)
                 skill_request = SkillRequest.model_validate({
                     "player": request.player,
                     "goal": request.message,
@@ -410,7 +415,7 @@ class AgentRuntime:
                     "skill": skill_name,
                     "arguments": skill_args,
                     "timeout_seconds": min(600, self.settings.task_timeout),
-                    "max_tool_calls": remaining_calls,
+                    "max_tool_calls": self.settings.skill_max_tool_calls,
                 })
                 submitted = await self.skill_manager.submit(skill_request)
                 execution_id = submitted["execution_id"]
@@ -428,7 +433,11 @@ class AgentRuntime:
                         await asyncio.sleep(0.05)
                         result_view = self.skill_manager.view(execution_id, request.player)
                 state.skill_execution_id = None
-                state.tool_calls += max(1, int(result_view.get("calls", 0)))
+                logger.info(
+                    "[Skills] 执行结算 internal_calls=%d internal_limit=%d round_calls=%d round_limit=%d",
+                    result_view.get("calls", 0), skill_request.max_tool_calls,
+                    state.tool_calls, self.settings.task_max_tool_calls,
+                )
                 result = {
                     "success": result_view["success"], "tool": "execute_skill",
                     "data": {key: result_view.get(key) for key in

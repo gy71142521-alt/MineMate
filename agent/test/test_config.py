@@ -64,6 +64,16 @@ class ConfigTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 load_settings({"TASK_MAX_TOOL_CALLS": value})
 
+    def test_skill_call_budget_is_independent_and_bounded(self):
+        self.assertEqual(load_settings({}).skill_max_tool_calls, 192)
+        for value in (1, 64, 192):
+            settings = load_settings({"TASK_MAX_TOOL_CALLS": "2", "SKILL_MAX_TOOL_CALLS": str(value)})
+            self.assertEqual(settings.task_max_tool_calls, 2)
+            self.assertEqual(settings.skill_max_tool_calls, value)
+        for value in ("0", "193", "1.5", "nan"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                load_settings({"SKILL_MAX_TOOL_CALLS": value})
+
     def test_memory_configuration_is_bounded(self):
         settings = load_settings({})
         self.assertTrue(settings.memory_enabled)

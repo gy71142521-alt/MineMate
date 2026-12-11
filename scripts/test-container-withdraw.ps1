@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = 'Stop'; $items = @(); $count = 0
 foreach ($part in $Item.Split(';')) {
     $pair = $part.Split('=', 2)
-    if ($pair.Count -ne 2 -or [string]::IsNullOrWhiteSpace($pair[0]) -or -not [int]::TryParse($pair[1], [ref]$count) -or $count -lt 1 -or $count -gt 256) { throw 'Item format must be name=count;... with counts 1-256.' }
+    if ($pair.Count -ne 2 -or [string]::IsNullOrWhiteSpace($pair[0]) -or -not [int]::TryParse($pair[1], [ref]$count) -or $count -lt 1 -or $count -gt 4096) { throw 'Item format must be name=count;... with counts 1-4096.' }
     $items += @{ item_name = $pair[0].Trim(); count = $count }
 }
 $payload = @{ player=$Player; request_id='withdraw-' + [guid]::NewGuid().ToString('N'); skill='withdraw_items'; arguments=@{ items=$items; search_radius=$Radius; max_containers=$MaxContainers }; timeout_seconds=$TimeoutSeconds; max_tool_calls=192 } | ConvertTo-Json -Depth 8

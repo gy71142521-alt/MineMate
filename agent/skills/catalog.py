@@ -7,6 +7,7 @@ from .chop_tree import ChopTree
 from .registry import SkillRegistry
 from .register_containers import RegisterContainers
 from .withdraw_items import WithdrawItems
+from .deposit_items import DepositItems
 from app.containers import ContainerStore
 
 
@@ -21,4 +22,5 @@ def create_skill_registry(container_store: ContainerStore | None = None, *, cont
     registry.register(ChopTree())
     registry.register(RegisterContainers(container_store, container_world_id))
     registry.register(WithdrawItems(container_store, container_world_id))
+    registry.register(DepositItems(container_store, container_world_id))
     return registry

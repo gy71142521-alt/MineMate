@@ -133,7 +133,8 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 | 兜底 | 默认 | 作用 |
 | --- | ---: | --- |
 | `TASK_MAX_STEPS` | 24 | 模型调用轮数上限 |
-| `TASK_MAX_TOOL_CALLS` | 32 | 实际 Node 工具调用上限，允许1～192；Skill使用本轮剩余预算 |
+| `TASK_MAX_TOOL_CALLS` | 32 | 整轮直接 Tool + Skill 选择次数上限，允许1～192；一次 Skill 只计1次（失败也计） |
+| `SKILL_MAX_TOOL_CALLS` | 192 | Runtime 每次提交 Skill 的内部 Tool 上限，允许1～192；不扣整轮次数 |
 | `TASK_TIMEOUT` | 120s | 整个任务硬超时 |
 | `TASK_MAX_CONSECUTIVE_ERRORS` | 3 | 连续失败提示/兜底 |
 | `TASK_MAX_SAME_ERROR` | 2 | 同一失败动作不无限重试 |
@@ -141,6 +142,10 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 | `TASK_MAX_TEXT_ONLY` | 2 | 只输出文字不结束的容忍次数 |
 
 任一上限触发都会：取消正在执行的 Node 动作（若有）、关闭记忆 turn、返回明确的部分结果，不会无限循环。
+
+例如一个 Skill 内部执行了40次 Tool，整轮只消耗1次；随后直接调用一个 Tool 再消耗1次。每个 Skill 的内部预算独立分配，不使用整轮剩余额度；内部轮询、满包恢复仍计入该 Skill 的预算，真实 `calls` 和 `steps` 原样回填。内部耗尽仍返回 `CALL_LIMIT`，不会伪装成功；日志 `[Skills] 执行结算` 分别显示 `internal_calls/internal_limit` 与 `round_calls/round_limit`。Skill 仍受整轮 `TASK_TIMEOUT`、自己的超时和取消控制，模型轮数仍受 `TASK_MAX_STEPS` 限制。
+
+`SKILL_MAX_TOOL_CALLS` 只配置自然语言 Runtime 提交的 Skill。直接脚本/HTTP Skill 请求保留原 `max_tool_calls` 默认值及显式参数合同。修改配置后重启 Python，未设置新变量时自动使用192；无需修改真实 `.env` 即可使用新计数方式。
 
 导航额外有任务级保护：`goto_position` 的 `NAVIGATION_FAILED` / `TARGET_OCCUPIED` 累计 3 次会提示模型停止重复，累计 5 次直接兜底结束；`arrival_range=0` 的目标脚部/头部被占用时 Node 直接拒绝，不再交给寻路器反复失败。
 

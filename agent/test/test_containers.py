@@ -76,6 +76,9 @@ class ContainerNode(MockNode):
                 data["classification"]["occupiedSlots"] += 1
         elif name == "classify_container_item":
             data.update(item_name=args["item_name"], category="minerals" if args["item_name"] in {"iron_ingot", "coal"} else "blocks", basis="test")
+        elif name == "sort_container":
+            data.update(containerId=self.observation["containerId"], verified=True, freedSlots=0,
+                verification={k: True for k in ("itemsConserved", "inventoryUnchanged", "cursorEmpty", "grouped", "consolidated", "layoutConfirmed")})
         elif name == "transfer_item":
             item = args["item_name"]
             available = sum(i.get("count", 0) for i in self.observation.get("items", []) if i.get("name") == item)
@@ -142,14 +145,14 @@ inventoryObserved:true,observedAt:1234,...classifySlots(reg,[{name:'diamond',cou
 
     async def test_withdraw_parameters_are_strict_and_duplicate_items_rejected(self):
         for args in ({"items": []}, {"items": [{"item_name": "iron_ingot", "count": 0}]},
-                     {"items": [{"item_name": "iron_ingot", "count": 257}]},
+                     {"items": [{"item_name": "iron_ingot", "count": 4097}]},
                      {"items": [{"item_name": "iron_ingot", "count": 1}, {"item_name": "iron_ingot", "count": 2}]},
                      {"items": [{"item_name": "iron_ingot", "count": "2"}]}):
             with self.subTest(args=args), self.assertRaises(LLMError):
                 await self.manager.submit(SkillRequest.model_validate({"player": "Steve", "request_id": "bad-withdraw",
                     "skill": "withdraw_items", "arguments": args}))
 
-    async def test_withdraw_multiple_items_and_16_batch_contract(self):
+    async def test_withdraw_multiple_items_takes_requested_amount_without_16_split(self):
         self.store.observe("test-world", "overworld", self.observation)
         self.node.observation["items"].append({"name": "iron_ingot", "count": 40, "slot": 4})
         self.node.observation["classification"]["slotCounts"]["minerals"] += 1
@@ -158,8 +161,29 @@ inventoryObserved:true,observedAt:1234,...classifySlots(reg,[{name:'diamond',cou
         self.assertTrue(result["success"], result)
         self.assertEqual(self.node.withdrawn["iron_ingot"], 20)
         self.assertEqual(self.node.withdrawn["coal"], 1)
-        self.assertTrue(all(args["count"] <= 16 for name, args in self.node.calls if name == "transfer_item"))
+        self.assertEqual([args["count"] for name, args in self.node.calls if name == "transfer_item"], [20, 1])
+        sorts = [args for name, args in self.node.calls if name == "sort_container"]
+        self.assertEqual(len(sorts), 1, "同一箱多物品应在离箱时统一整理一次")
+        self.assertEqual(sorts[0]["position"], self.observation["position"])
+        self.assertEqual(result["data"]["sorting"]["completed"], 1)
         self.assertEqual(result["verification"]["checks"][0]["passed"], True)
+
+    async def test_withdraw_without_transfer_does_not_sort_and_rejected_sort_is_reported(self):
+        self.store.observe("test-world", "overworld", self.observation)
+        self.node.observation["items"] = [i for i in self.node.observation["items"] if i["name"] != "iron_ingot"]
+        self.node.observation["classification"]["occupiedSlots"] -= 1
+        self.node.observation["classification"]["slotCounts"]["minerals"] -= 1
+        missing = await self.finish_withdraw([{"item_name": "iron_ingot", "count": 1}], request_id="empty-source")
+        self.assertEqual(missing["error"]["code"], "ITEMS_INSUFFICIENT")
+        self.assertNotIn("sort_container", self.names())
+
+        self.node.observation["items"].append({"name": "iron_ingot", "count": 1, "slot": 4})
+        self.node.fail_tool = "sort_container"
+        partial = await self.finish_withdraw([{"item_name": "iron_ingot", "count": 1}], request_id="sort-rejected")
+        self.assertTrue(partial["success"], partial)
+        self.assertEqual(self.node.withdrawn["iron_ingot"], 1)
+        self.assertEqual(partial["data"]["sorting"]["failed"], 1)
+        self.assertEqual(partial["data"]["sorting"]["results"][0]["status"], "failed")
 
     async def test_withdraw_shortage_keeps_partial_transfers_and_reports_error(self):
         self.store.observe("test-world", "overworld", self.observation)

@@ -426,7 +426,8 @@ class ExecutionContext:
             except ExecutionError as error:
                 # 仅恢复拾取前明确失败的容量检查；unknown/uncertain 不重发。
                 if (name != "collect_item" or error.code != "INVENTORY_FULL" or error.uncertain
-                        or self._manager.inventory_policy is None):
+                        or self._manager.inventory_policy is None
+                        or getattr(self._request, "skill", None) == "deposit_items"):
                     raise
                 if self._inventory_recoveries >= 3:
                     raise ExecutionError("INVENTORY_RECOVERY_LIMIT") from None

@@ -156,7 +156,7 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
       const previous = requests.get(key);
       return previous.fingerprint === fingerprint ? previous.promise : Promise.resolve(fail(name, 'REQUEST_CONFLICT', '请求 ID 已被其他操作使用。'));
     }
-    if (key && requests.size >= 512) return Promise.resolve(fail(name, 'REQUEST_LIMIT', '请求记录已满，请稍后再试。'));
+    if (key && requests.size >= 1024) return Promise.resolve(fail(name, 'REQUEST_LIMIT', '请求记录已满，请稍后再试。'));
     const promise = run(name, args, username, requestId, context);
     if (key) {
       const entry = { promise, fingerprint, requestId, result: null, settledAt: null };

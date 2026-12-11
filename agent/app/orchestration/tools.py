@@ -40,6 +40,8 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
         preferences["mine_block"] = ("mine_vein", "矿石/矿脉采集优先 execute_skill(skill=mine_vein)；木材、沙子等使用 gather_resource。此工具仅供玩家明确指定坐标的单块操作。")
     if "chop_tree" in names:
         preferences["mine_block"] = ("chop_tree", "砍一棵树/砍掉指定树优先execute_skill(skill=chop_tree)，不要拆成逐格砍和搭柱；矿脉用mine_vein，按数量收集原木/沙子用gather_resource。本工具保留明确坐标的单块操作。")
+    if "deposit_items" in names:
+        preferences["transfer_item"] = ("deposit_items", "分类入库、接收玩家丢物、源箱搬运优先execute_skill(skill=deposit_items)；从登记箱子取物用withdraw_items。本工具仅用于明确指定单箱单物品转移。")
     visible = []
     for original in node_tools:
         definition = deepcopy(original)
