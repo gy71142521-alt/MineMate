@@ -144,7 +144,7 @@ function registerMining(registry) {
         remainingBlocked: lineBlocks(ctx.bot, a.position).some((block) => isClearable(block)) });
     }
   });
-  registry.register({ name: 'mine_block', description: '挖掘明确坐标的一个方块；名称未知先 inspect_block。tool_name 可指定钻石斧等背包工具；校验距离/视线/耐久/采集条件，不自动拾取。',
+  registry.register({ name: 'mine_block', description: '挖掘明确坐标的一个方块；名称未知先 inspect_block。completed 只核验方块移除，possibleDrops 仅为候选，不自动拾取。用背包实际增量核验采集。',
     parameters: object({
       block_name: describe(text, '目标方块的当前真实名称；必须与 position 处方块一致。'),
       position: describe(position, '要挖的单个方块整数坐标 {x,y,z}；不是放置位置。'),
@@ -190,11 +190,15 @@ function registerMining(registry) {
       block = blockAt(ctx, a.position, a.max_distance ?? 4.5);
       ensure(block.name === a.block_name && block.canHarvest(bot.heldItem?.type) && bot.canDigBlock(block), 'NOT_DIGGABLE', '目标已变化或当前无法挖掘。');
       ensure(bot.canSeeBlock(block), 'NO_LINE_OF_SIGHT', '看不到目标方块，不能隔墙挖掘。');
+      const possibleDrops = require('./sources').possibleDrops(bot, block);
+      const initial = new Map(possibleDrops.map(name => [name, count(bot, name)]));
       const before = count(bot, a.block_name);
       ctx.cleanup(() => bot.stopDigging());
       await ctx.step(() => bot.dig(block));
       const after = bot.blockAt(vector(a.position));
       return state(after && ['air', 'cave_air', 'void_air'].includes(after.name) ? 'completed' : 'uncertain', {
+        completionScope: 'block_removal', possibleDrops, lootRulesVerified: false,
+        inventoryDeltas: possibleDrops.map(name => ({ name, delta: count(bot, name) - initial.get(name) })),
         position: a.position, blockRemoved: after ? ['air', 'cave_air', 'void_air'].includes(after.name) : null,
         sameNameInventoryDelta: count(bot, a.block_name) - before, pickupVerified: false
       });

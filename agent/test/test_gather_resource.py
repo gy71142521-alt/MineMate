@@ -298,6 +298,23 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(result["success"])
         self.assertNotIn("mine_block", self.names())
 
+    async def test_empty_stands_exclude_nearby_buried_targets_without_digging(self):
+        self.node.no_stands = self.node.blocked = True
+        self.node.blocks = self.node.blocks[:3]
+        result = await self.finish({"count": 1, "allow_clearing": True})
+        self.assertFalse(result["success"])
+        self.assertEqual(self.names().count("find_interaction_positions"), 1)
+        for name in ("mine_block", "goto_position", "clear_path"):
+            self.assertNotIn(name, self.names())
+
+    async def test_two_bad_routes_abandon_even_with_clearing_enabled(self):
+        self.node.fail_navigation = self.node.blocked = True
+        self.node.blocks = self.node.blocks[:1]
+        result = await self.finish({"count": 1, "allow_clearing": True})
+        self.assertFalse(result["success"])
+        self.assertEqual(self.names().count("goto_position"), 2)
+        self.assertNotIn("clear_path", self.names())
+
     async def test_line_of_sight_failure_clears_path_and_retries_target(self):
         self.node.blocked = True
         result = await self.finish({"count": 1})

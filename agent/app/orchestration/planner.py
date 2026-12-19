@@ -40,6 +40,12 @@ class Planner:
             try:
                 data = await self.llm.plan(messages, summaries, system_prompt=system_prompt)
                 decision = PlanDecision.model_validate(data)
+                available = {name for tool in summaries for name in tool.get("skills", [])}
+                routes = [decision.outcome.required_skill, *(step.skill for step in decision.steps)]
+                if any(route and route not in available for route in routes):
+                    raise ValueError("plan references unavailable skill")
+                for step in decision.steps:
+                    step.status = "pending"
                 logger.info("[Planner] mode=%s steps=%d attempt=%d",
                             decision.mode, len(decision.steps), attempt + 1)
                 return decision

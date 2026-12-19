@@ -28,6 +28,7 @@ from ..tool_loop import (
     parse_arguments,
 )
 from .models import FinishArgs, PlanDecision, UpdatePlanArgs
+from .checks import Access, Evidence, point, record_step
 from .planner import Planner
 from .prompts import orchestrator_system, render_plan
 from .tools import CONTROL_TOOL_NAMES, FINISH_TOOL, UPDATE_PLAN_TOOL, execute_skill_tool, skill_first_toolset
@@ -38,6 +39,17 @@ logger = logging.getLogger("minemate.orchestration")
 
 @dataclass
 class RuntimeState:
+    node_context: dict | None = None
+    can_inspect: bool = False
+    uncertain: set[str] = field(default_factory=set)
+    route_history: list[dict] = field(default_factory=list)
+    evidence: Evidence = field(default_factory=Evidence)
+    access: Access = field(default_factory=Access)
+    pending_request: str | None = None
+    pending_task: int | None = None
+    steered: bool = False
+    goal_text: str = ""
+    skill_names: set[str] = field(default_factory=set)
     plan: PlanDecision | None = None
     tool_calls: int = 0
     llm_steps: int = 0
@@ -72,37 +84,53 @@ class AgentRuntime:
         # Player -> generation of the currently running turn, and next-step
         # steering messages. The dict is owned by this single runtime process.
         self._active: dict[str, int | None] = {}
-        self._steering: dict[str, list[str]] = {}
+        self._steering: dict[str, list[tuple[str | None, str]]] = {}
+        self._turns: dict[str, MemoryTurn | None] = {}
+        self._inbox_locks: dict[str, asyncio.Lock] = {}
 
     async def run(self, request: MessageRequest) -> dict:
         if not self.settings.llm_api_key or not self.settings.llm_model:
             raise LLMError(503, "LLM_NOT_CONFIGURED", "语言模型尚未配置。")
         secrets = (self.settings.llm_api_key,)
-        state = RuntimeState()
+        state = RuntimeState(goal_text=request.message)
         memory_turn: MemoryTurn | None = None
         memory_reason = "error"
         player_key = request.player.lower()
         self._active[player_key] = request.generation
+        self._inbox_locks[player_key] = asyncio.Lock()
         try:
             async with asyncio.timeout(self.settings.task_timeout):
-                catalog, generation = await self.client.catalog()
+                if self.skill_manager and callable(getattr(type(self.client), "session", None)):
+                    catalog, state.node_context = await self.client.session()
+                    generation = state.node_context["generation"]
+                else:
+                    catalog, generation = await self.client.catalog()
                 if request.generation is not None and request.generation != generation:
                     raise LLMError(409, "STALE_TASK", "这条消息已被停止或新的移动任务替换。")
+                self._active[player_key] = generation
                 snapshot = await self.client.request("GET", "/api/world")
+                state.evidence.initial = snapshot
+                state.can_inspect = "inspect_block" in catalog
                 node_tools = [
                     {"type": "function", "function": {key: definition[key] for key in ("name", "description", "parameters")}}
                     for definition in catalog.values()
                 ]
                 skill_definitions = self.skill_manager.registry.list() if self.skill_manager else []
+                state.skill_names = {s["name"] for s in skill_definitions}
                 visible_tools, state.preferred_skills = skill_first_toolset(node_tools, skill_definitions)
                 skill_tool = execute_skill_tool(skill_definitions) if skill_definitions else None
                 planner_tools = ([skill_tool] if skill_tool else []) + visible_tools
                 memory_turn, messages = await self._initial_messages(
                     request, planner_tools, snapshot, memory_turn)
+                self._turns[player_key] = memory_turn
                 decision = await self.planner.decide(messages, planner_tools)
+                state.evidence.goal = decision.outcome
                 if decision.mode == "plan":
                     state.plan = decision
                     messages.append({"role": "user", "content": render_plan(decision)})
+                    await self._checkpoint(state, memory_turn)
+                if decision.outcome.model_fields_set:
+                    messages.append({"role": "user", "content": "[终态核验条件] " + decision.outcome.model_dump_json()})
                 tools = planner_tools + [FINISH_TOOL, UPDATE_PLAN_TOOL]
                 result = await self._loop(
                     request, state, messages, tools, catalog, generation, memory_turn)
@@ -132,8 +160,10 @@ class AgentRuntime:
             raise LLMError(502, "AGENT_ERROR", "任务执行失败，请稍后再试。") from error
         finally:
             self._active.pop(player_key, None)
-            if self._steering.pop(player_key, None):
-                logger.warning("[Runtime] 任务结束时仍有未处理的玩家插话，已丢弃。")
+            async with self._inbox_locks.pop(player_key):
+                self._turns.pop(player_key, None)
+                if self._steering.pop(player_key, None):
+                    logger.warning("[Runtime] 任务结束时仍有未处理的插话，已持久化的插话留作未答复记录。")
             if memory_turn is not None and not memory_turn.closed:
                 await self._end_memory(memory_turn, memory_reason)
 
@@ -151,6 +181,10 @@ class AgentRuntime:
                 request.player, request.message, system_prompt=system)
             messages = await self.memory.build_context(memory_turn, system, snapshot, node_tools)
             return memory_turn, messages
+        except asyncio.CancelledError:
+            if memory_turn is not None:
+                await self._end_memory(memory_turn, "cancelled")
+            raise
         except Exception as error:
             logger.warning("[Runtime] 记忆上下文不可用，使用无记忆上下文：%s", type(error).__name__)
             if memory_turn is not None:
@@ -163,7 +197,16 @@ class AgentRuntime:
         max_steps = self.settings.task_max_steps
         for _ in range(max_steps):
             state.llm_steps += 1
+            if memory_turn and self.memory:
+                try:
+                    if memory_turn.step_open:
+                        await self.memory.end_step(memory_turn)
+                    await self.memory.start_step(memory_turn)
+                except Exception as error:
+                    logger.warning("[Runtime] 步骤记录失败 error=%s", type(error).__name__)
             await self._inject_steering(request, state, messages, memory_turn)
+            if state.evidence.idle >= 10:
+                return await self._fallback(request, state, memory_turn, "no_progress")
             if state.invalid_outputs >= 4:
                 return await self._fallback(request, state, memory_turn, "invalid_limit")
             if state.navigation_failures >= 5:
@@ -208,7 +251,6 @@ class AgentRuntime:
             state.text_only = 0
             # A natural line only counts as the finish reply if no tool action
             # happened after it; otherwise it may be an intermediate remark.
-            state.last_text = None
             try:
                 parsed = self._validate_calls(calls, catalog)
             except ToolOutputError as error:
@@ -217,6 +259,8 @@ class AgentRuntime:
                 await self._invalid(state, messages, detail)
                 continue
 
+            if parsed[0][1] != "finish_task":
+                state.last_text = None
             control = [item for item in parsed if item[1] in CONTROL_TOOL_NAMES]
             if control:
                 if len(parsed) != 1:
@@ -230,6 +274,7 @@ class AgentRuntime:
                     continue
                 if name == "execute_skill":
                     await self._execute_skill(request, state, messages, memory_turn, call, arguments)
+                    self._append_hints(state, messages)
                     continue
                 updated = await self._update_plan(request, state, messages, memory_turn, call, arguments)
                 if not updated:
@@ -242,31 +287,22 @@ class AgentRuntime:
             for call, name, arguments, fingerprint in parsed:
                 result = await self._execute_one(
                     request, state, name, arguments, fingerprint, generation)
+                state.access.observe(name, arguments, result)
+                if catalog[name].get("mutates", True):
+                    state.access.inspected.clear()
+                state.evidence.observe(name, result, catalog[name].get("mutates", True))
                 await self._record_tool_result(memory_turn, call.id, name, result)
                 messages.append({
                     "role": "tool", "tool_call_id": call.id,
                     "content": json.dumps(result, ensure_ascii=False),
                 })
                 await self._observe(state, result, name, fingerprint)
-            if state.tool_failure_nudge_pending:
-                names = "、".join(state.tool_failure_nudge_pending)
-                state.tool_failure_nudge_pending.clear()
-                messages.append({
-                    "role": "user",
-                    "content": f"[编排器提示] {names} 已经多次失败。先查实际掉落/背包/站位，不要继续重复；无法确认就结束。",
-                })
-            if state.navigation_nudge_pending:
-                messages.append({
-                    "role": "user",
-                    "content": "[编排器提示] 导航连续失败。不要反复去同一个实心/不可达位置；先用 inspect_block 检查脚部和头部，换站位或结束。",
-                })
-                state.navigation_nudge_pending = False
-            if state.error_nudge_pending:
-                messages.append({
-                    "role": "user",
-                    "content": "[编排器提示] 连续失败次数较多。请根据错误改变参数/工具或调用 update_plan，仍无法继续则 finish_task。",
-                })
-                state.error_nudge_pending = False
+                if state.plan:
+                    state.route_history.append({"tool": name, "status": (result.get("data") or {}).get("status"),
+                                                "error": (result.get("error") or {}).get("code")})
+            if state.plan:
+                await self._checkpoint(state, memory_turn)
+            self._append_hints(state, messages)
             if state.error_nudged and state.consecutive_errors >= self.settings.task_max_consecutive_errors * 2:
                 return await self._fallback(request, state, memory_turn, "error_limit")
             if state.invalid_outputs >= 4:
@@ -276,6 +312,30 @@ class AgentRuntime:
             if any(count >= 5 for count in state.tool_failures.values()):
                 return await self._fallback(request, state, memory_turn, "tool_failure_limit")
         return await self._fallback(request, state, memory_turn, "step_limit")
+
+    @staticmethod
+    def _append_hints(state: RuntimeState, messages: list[dict]) -> None:
+        if state.evidence.idle >= 6:
+            messages.append({"role": "user", "content": "[编排器提示] 连续多次查询或失败没有取得进展。请更换来源、修改计划或如实结束。"})
+        if state.tool_failure_nudge_pending:
+            names = "、".join(state.tool_failure_nudge_pending)
+            state.tool_failure_nudge_pending.clear()
+            messages.append({
+                "role": "user",
+                "content": f"[编排器提示] {names} 已经多次失败。先查实际掉落/背包/站位，不要继续重复；无法确认就结束。",
+            })
+        if state.navigation_nudge_pending:
+            messages.append({
+                "role": "user",
+                "content": "[编排器提示] 导航连续失败。不要反复去同一个实心/不可达位置；先用 inspect_block 检查脚部和头部，换站位或结束。",
+            })
+            state.navigation_nudge_pending = False
+        if state.error_nudge_pending:
+            messages.append({
+                "role": "user",
+                "content": "[编排器提示] 连续失败次数较多。请根据错误改变参数/工具或调用 update_plan，仍无法继续则 finish_task。",
+            })
+            state.error_nudge_pending = False
 
     @staticmethod
     def _ensure_tool_protocol(messages: list[dict]) -> None:
@@ -289,7 +349,11 @@ class AgentRuntime:
         index = 0
         while index < len(messages):
             message = messages[index]
-            calls = message.get("tool_calls") if isinstance(message, dict) else None
+            if message.get("role") == "tool":
+                messages.pop(index)
+                logger.warning("[Runtime] 已隔离孤立工具回执")
+                continue
+            calls = message.get("tool_calls")
             if message.get("role") != "assistant" or not isinstance(calls, list) or not calls:
                 index += 1
                 continue
@@ -298,8 +362,11 @@ class AgentRuntime:
             cursor = index + 1
             while cursor < len(messages) and messages[cursor].get("role") == "tool":
                 call_id = str(messages[cursor].get("tool_call_id", ""))
-                if call_id in expected:
-                    seen.add(call_id)
+                if call_id not in expected or call_id in seen:
+                    messages.pop(cursor)
+                    logger.warning("[Runtime] 已隔离重复或不匹配的工具回执")
+                    continue
+                seen.add(call_id)
                 cursor += 1
             missing = [call_id for call_id in expected if call_id not in seen]
             if missing:
@@ -349,10 +416,22 @@ class AgentRuntime:
                            name: str, arguments: dict, fingerprint: str, generation: int) -> dict:
         if state.tool_calls >= self.settings.task_max_tool_calls:
             return self._failure(name, "CALL_LIMIT", "本次任务的工具调用次数已达到上限。")
+        state.tool_calls += 1
+        if any(n >= 5 for n in state.tool_failures.values()) or state.evidence.idle >= 10:
+            return self._failure(name, "NO_PROGRESS", "本批次已达到失败或无进展上限，停止执行。")
+        reason = state.access.reject(name, arguments)
+        if reason:
+            return self._failure(name, "TARGET_ABANDONED", reason)
+        if name == "mine_block" and state.can_inspect:
+            if state.access.inspected.get(point(arguments)) != arguments.get("block_name"):
+                return self._failure(name, "INSPECTION_REQUIRED", "先 inspect_block 确认可见、可挖和名称。采集交给已注册技能。")
+        if fingerprint in state.uncertain:
+            return self._failure(name, "UNCONFIRMED_RESULT", "前次执行结果未知，本轮不能重发相同操作。")
+        if state.pending_task is not None and name == "goto_position":
+            return self._failure(name, "NAVIGATION_PENDING", f"先查询原移动任务 {state.pending_task} 或明确停止。")
         # 旧记忆可能仍含同名 Node 调用；即使模型输出隐藏入口也不执行副作用。
         preferred = state.preferred_skills.get(name)
         if preferred and (name != "smelt_item" or arguments.get("action") == "start"):
-            state.tool_calls += 1
             logger.info("[Skills] 底层调用已拦截 tool=%s preferred_skill=%s", name, preferred)
             return self._failure(name, "SKILL_REQUIRED",
                                  f"请调用 execute_skill，skill={preferred}，arguments 必须符合该 Skill 定义；不要直接调用同名或被替代的 Node 工具。")
@@ -365,27 +444,47 @@ class AgentRuntime:
         state.executing = True
         state.request_id = request_id
         try:
-            result = await self.client.execute(name, arguments, request.player, request_id, generation)
+            options = {"context": state.node_context} if state.node_context else {}
+            result = await self.client.execute(name, arguments, request.player, request_id, generation, **options)
+        except asyncio.CancelledError:
+            # 保留执行标识，交给外层统一取消。
+            raise
         except LLMError as error:
             result = self._failure(name, error.code, error.message)
         except Exception as error:
             logger.warning("[Runtime] 工具执行异常 tool=%s error=%s", name, type(error).__name__)
             result = self._failure(name, "EXECUTION_FAILED", "工具执行异常。")
-        finally:
-            state.executing = False
-        state.tool_calls += 1
+        state.executing = False
+        data = result.get("data") or {}
+        if name in {"goto_position", "follow_player"} and data.get("status") == "pending":
+            state.pending_request = request_id
+            state.pending_task = (data.get("movement") or {}).get("taskId")
+        elif (name == "stop_movement" and result.get("success")) or (
+                name == "get_movement_task" and arguments.get("task_id") == state.pending_task
+                and data.get("status") in {"completed", "failed", "cancelled"}):
+            state.pending_request = state.pending_task = None
         return result
 
     async def _execute_skill(self, request: MessageRequest, state: RuntimeState,
                              messages: list[dict], memory_turn: MemoryTurn | None,
                              call: ToolCall, arguments: dict) -> None:
         """Dispatch a model-selected Skill through the existing SkillManager."""
+        payload = [call.model_dump()]
+        await self._record_assistant(memory_turn, None, payload)
+        fingerprint = json.dumps([arguments.get("skill"), arguments.get("arguments")], sort_keys=True)
         budget_exhausted = state.tool_calls >= self.settings.task_max_tool_calls
         if not budget_exhausted:
             # 一次 Skill 选择只消耗一个外层名额；失败尝试同样计数。
             state.tool_calls += 1
         if budget_exhausted:
             result = self._failure("execute_skill", "CALL_LIMIT", "本轮工具和 Skill 调用次数已达到上限。")
+        elif fingerprint in state.access.abandoned_skills:
+            result = self._failure("execute_skill", "TARGET_ABANDONED", "这条路线已无法安全完成，换来源或结束。")
+        elif fingerprint in state.uncertain:
+            result = self._failure("execute_skill", "UNCONFIRMED_RESULT", "前次技能结果未知，请核对现场，不要重做。")
+        elif any(key[:2] == ("execute_skill", fingerprint) and count >= self.settings.task_max_same_error
+                 for key, count in state.error_counts.items()):
+            result = self._failure("execute_skill", "REPEATED_FAILURE", "请改变方案或如实结束。")
         elif self.skill_manager is None:
             result = self._failure("execute_skill", "SKILLS_NOT_CONFIGURED", "Skill 系统尚未就绪。")
         else:
@@ -410,14 +509,15 @@ class AgentRuntime:
                 )
                 skill_request = SkillRequest.model_validate({
                     "player": request.player,
-                    "goal": request.message,
+                    "goal": state.goal_text or request.message,
                     "request_id": f"runtime-skill-{uuid.uuid4().hex}",
                     "skill": skill_name,
                     "arguments": skill_args,
                     "timeout_seconds": min(600, self.settings.task_timeout),
                     "max_tool_calls": self.settings.skill_max_tool_calls,
                 })
-                submitted = await self.skill_manager.submit(skill_request)
+                options = {"expected_context": state.node_context} if state.node_context else {}
+                submitted = await self.skill_manager.submit(skill_request, **options)
                 execution_id = submitted["execution_id"]
                 state.skill_execution_id = execution_id
                 result_view = submitted
@@ -445,39 +545,50 @@ class AgentRuntime:
                     "error": result_view.get("error"),
                 }
             except LLMError as error:
-                state.skill_execution_id = None
+                if state.skill_execution_id:
+                    await self._cancel(state, request.player)
                 result = self._failure("execute_skill", error.code, error.message)
             except asyncio.CancelledError:
-                state.skill_execution_id = None
                 raise
             except Exception as error:
-                state.skill_execution_id = None
+                if state.skill_execution_id:
+                    await self._cancel(state, request.player)
                 logger.warning("[Runtime] Skill 执行异常 skill=%s error=%s",
                                arguments.get("skill", "-"), type(error).__name__)
                 result = self._failure("execute_skill", "SKILL_EXECUTION_FAILED", "Skill 执行异常。")
-        payload = [call.model_dump()]
-        await self._record_assistant(memory_turn, None, payload)
+        state.access.observe_skill(fingerprint, result)
+        state.evidence.observe("execute_skill", result, True)
         await self._record_tool_result(memory_turn, call.id, "execute_skill", result)
         messages.append({"role": "assistant", "content": None, "tool_calls": payload})
         messages.append({"role": "tool", "tool_call_id": call.id,
                          "content": json.dumps(result, ensure_ascii=False)})
-        await self._observe(state, result, "execute_skill",
-                            json.dumps([arguments.get("skill"), arguments.get("arguments")], sort_keys=True))
+        await self._observe(state, result, "execute_skill", fingerprint)
+        if state.plan:
+            data = result.get("data") or {}
+            details = data.get("data") or {}
+            record_step(state.plan, result)
+            state.route_history.append({"skill": data.get("skill") or str(arguments.get("skill"))[:64], "status": data.get("status"),
+                                        "item": details.get("item_name"), "error": (result.get("error") or {}).get("code"),
+                                        "verified": (data.get("verification") or {}).get("verified") is True})
+            await self._checkpoint(state, memory_turn)
 
     async def _observe(self, state: RuntimeState, result: dict,
                        name: str, fingerprint: str) -> None:
         success = result.get("success") is True
         data = result.get("data") if isinstance(result.get("data"), dict) else {}
         status = data.get("status")
-        failed = not success or status in ("uncertain", "failed", "cancelled")
+        failed = not success or status in ("uncertain", "failed", "cancelled", "finished_unverified")
         if status == "pending":
             state.pending = True
         else:
-            state.pending = False
+            state.pending = state.pending_request is not None
         if failed:
             state.consecutive_errors += 1
             error = result.get("error") if isinstance(result.get("error"), dict) else {}
             code = str(error.get("code", "TOOL_FAILED"))
+            if status == "uncertain" or code in {"TOOL_API_TIMEOUT", "TIMEOUT", "UNCONFIRMED_REQUEST",
+                                                  "NODE_UNAVAILABLE", "INVALID_TOOL_RESPONSE", "EXECUTION_FAILED"}:
+                state.uncertain.add(fingerprint)
             if name == "goto_position" and code in ("NAVIGATION_FAILED", "TARGET_OCCUPIED"):
                 state.navigation_failures += 1
                 if state.navigation_failures >= 3 and not state.navigation_nudged:
@@ -498,10 +609,8 @@ class AgentRuntime:
             state.error_nudged = False
             state.error_nudge_pending = False
             state.tool_failures.pop(name, None)
-            # A successful action means the world/plan changed; allow a
-            # previously failed action to be retried without waiting for a
-            # separate update_plan.
-            state.error_counts.clear()
+            # A read of unrelated state must not reset failed actions.
+            state.error_counts = {k: n for k, n in state.error_counts.items() if k[:2] != (name, fingerprint)}
 
     async def _finish(self, request: MessageRequest, state: RuntimeState, messages: list[dict],
                       memory_turn: MemoryTurn | None, call: ToolCall, arguments: dict) -> dict | None:
@@ -518,6 +627,29 @@ class AgentRuntime:
             messages.append({"role": "assistant", "content": None, "tool_calls": [call.model_dump()]})
             messages.append({"role": "tool", "tool_call_id": call.id,
                              "content": json.dumps(result, ensure_ascii=False)})
+            return None
+        if finish.status == "completed":
+            evidence = state.evidence
+            final = evidence.initial
+            if evidence.goal.verify_inventory or evidence.goal.dimension or evidence.inferred:
+                try:
+                    final = await self.client.request("GET", "/api/world")
+                except LLMError as error:
+                    logger.warning("[Runtime] 终态快照不可用 code=%s", error.code)
+                    final = {}
+            rejected = "移动尚未完成。" if state.pending else evidence.check(state.goal_text, final)
+            if rejected:
+                logger.warning("[Runtime] GOAL_NOT_VERIFIED steps=%d reason=%s", state.llm_steps, rejected)
+                finish = FinishArgs(status="partial", summary="还没确认完成。" + rejected)
+            elif evidence.removal_only and not evidence.goal.verify_inventory:
+                state.last_text = None
+                finish = FinishArgs(status="completed", summary="方块已挖掉，掉落物还没确认入包。")
+            elif evidence.loading and "furnace_take_output" not in evidence.actions:
+                state.last_text = None
+                finish = FinishArgs(status="completed", summary="原料和燃料已放进炉子，还没确认成品入包。")
+        # Close admission atomically with the final drain, including messages
+        # received while the verification request was in flight.
+        if await self._inject_steering(request, state, messages, memory_turn, seal=True):
             return None
         if state.pending:
             await self._cancel(state, request.player)
@@ -543,7 +675,17 @@ class AgentRuntime:
         try:
             update = UpdatePlanArgs.model_validate(arguments)
             goal = update.goal or (state.plan.goal if state.plan else request.message)
-            plan = PlanDecision(mode="plan", goal=goal, steps=update.steps)
+            if any(s.skill and s.skill not in state.skill_names for s in update.steps):
+                raise ValueError("unknown skill")
+            outcome = state.evidence.goal
+            if update.outcome and update.outcome != outcome:
+                if not state.steered or (update.outcome.required_skill and update.outcome.required_skill not in state.skill_names):
+                    raise ValueError("cannot replace original success criteria")
+                outcome = update.outcome
+            # Revisions describe remaining work, never model-certified progress.
+            for step in update.steps:
+                step.status = "pending"
+            plan = PlanDecision(mode="plan", goal=goal, steps=update.steps, outcome=outcome)
         except Exception:
             result = self._failure("update_plan", "INVALID_ARGUMENT", "update_plan 参数无效。")
             await self._record_assistant(memory_turn, None, [call.model_dump()])
@@ -556,6 +698,12 @@ class AgentRuntime:
         if state.replans > self.settings.task_max_replans:
             return False
         state.plan = plan
+        if update.outcome and state.steered:
+            state.evidence = Evidence(initial=await self.client.request("GET", "/api/world"), goal=outcome)
+            state.goal_text = goal
+            state.route_history.clear()
+        state.steered = False
+        await self._checkpoint(state, memory_turn)
         state.error_counts.clear()
         state.consecutive_errors = 0
         state.error_nudged = False
@@ -583,8 +731,11 @@ class AgentRuntime:
     async def _fallback(self, request: MessageRequest, state: RuntimeState,
                         memory_turn: MemoryTurn | None, reason: str,
                         summary: str | None = None) -> dict:
+        self._active.pop(request.player.lower(), None)
         await self._cancel(state, request.player)
-        if summary:
+        if state.evidence.needs_action(state.goal_text) or state.evidence.goal.verify_inventory:
+            reply = "还没确认完成，我先停一下。"
+        elif summary:
             reply = summary
         elif state.last_text and not state.plan and state.tool_calls == 0 and state.consecutive_errors == 0:
             reply = state.last_text
@@ -596,7 +747,7 @@ class AgentRuntime:
             reply = "我先停一下，还没弄完。"
         reply = redact(humanize_reply(reply), self.settings.llm_api_key) or "这次先到这儿。"
         await self._record_assistant(memory_turn, reply, [])
-        await self._end_memory(memory_turn, "limit")
+        await self._end_memory(memory_turn, "timeout" if reason == "timeout" else "limit")
         logger.warning("[Runtime] 兜底结束 reason=%s steps=%d tools=%d errors=%d",
                        reason, state.llm_steps, state.tool_calls, state.consecutive_errors)
         return {"intent": "conversation", "arguments": {}, "reply": reply}
@@ -621,30 +772,66 @@ class AgentRuntime:
         queue = self._steering.setdefault(key, [])
         if len(queue) >= 8:
             return False
-        queue.append(message)
+        queue.append((None, message))
         return True
 
-    def _take_steering(self, player: str) -> list[str]:
-        return self._steering.pop(player.lower(), [])
+    async def accept_steering(self, request: MessageRequest) -> dict:
+        """Acknowledge only after appending to the current player's event log."""
+        key = request.player.lower()
+        lock = self._inbox_locks.get(key)
+        if lock is None:
+            return {"accepted": False}
+        async with lock:
+            if key not in self._turns or self._inbox_locks.get(key) is not lock or (
+                    self._turns[key] and self._turns[key].closed):
+                return {"accepted": False}
+            if not self.steer(request.player, request.message, request.generation):
+                return {"accepted": False}
+            identity = uuid.uuid4().hex
+            self._steering[key][-1] = (identity, request.message)
+            turn = self._turns[key]
+            durable = False
+            if self.memory and turn:
+                try:
+                    durable = await self.memory.accept_steering(turn, identity, request.message)
+                except Exception as error:
+                    logger.warning("[Runtime] 插话暂存于内存 error=%s", type(error).__name__)
+            return {"accepted": True, "id": identity, "status": "accepted", "persisted": durable}
 
     async def _inject_steering(self, request: MessageRequest, state: RuntimeState,
-                               messages: list[dict], memory_turn: MemoryTurn | None) -> bool:
-        pending = self._take_steering(request.player)
+                               messages: list[dict], memory_turn: MemoryTurn | None, *, seal: bool = False) -> bool:
+        key = request.player.lower()
+        async with self._inbox_locks[key]:
+            pending = self._steering.pop(key, [])
+            if not pending and seal:
+                self._active.pop(key, None)
         if not pending:
             return False
-        for message in pending:
+        for identity, message in pending:
             messages.append({"role": "user", "content": f"[玩家插话] {message}"})
-            await self._record_user(memory_turn, message)
+            await self._record_user(memory_turn, message, identity)
+        state.steered = True
         state.text_only = 0
         state.last_text = None
         logger.info("[Runtime] 插入玩家插话 player=%s count=%d", request.player, len(pending))
         return True
 
-    async def _record_user(self, turn: MemoryTurn | None, message: str) -> None:
+    async def _checkpoint(self, state: RuntimeState, turn: MemoryTurn | None) -> None:
+        if not self.memory or not turn or not state.plan:
+            return
+        try:
+            checkpoint = state.plan.model_dump()
+            checkpoint["verified_skills"] = sorted(state.evidence.verified_skills)
+            checkpoint["recent_attempts"] = state.route_history[-8:]
+            await self.memory.checkpoint(turn, checkpoint)
+        except Exception as error:
+            logger.warning("[Runtime] 计划记录失败 error=%s", type(error).__name__)
+
+    async def _record_user(self, turn: MemoryTurn | None, message: str, identity: str | None = None) -> None:
         if self.memory is None or turn is None:
             return
         try:
-            await self.memory.record_user(turn, message)
+            await self.memory.record_user(turn, message, identity)
         except Exception as error:
             logger.warning("[Runtime] 记忆写入失败 label=user error=%s", type(error).__name__)
 
@@ -681,10 +868,16 @@ class AgentRuntime:
             except Exception as error:
                 logger.warning("[Runtime] 取消 Skill 失败 error=%s", type(error).__name__)
             state.skill_execution_id = None
-        if not (state.executing or state.pending):
-            return
-        try:
-            async with asyncio.timeout(3):
-                await self.client.cancel(player, state.request_id)
-        except Exception as error:
-            logger.warning("[Runtime] 取消请求失败 error=%s", type(error).__name__)
+        ids = set()
+        if state.executing or state.pending and not state.pending_request:
+            ids.add(state.request_id)
+        if state.pending_request:
+            ids.add(state.pending_request)
+        for identity in ids - {None}:
+            try:
+                async with asyncio.timeout(3):
+                    await self.client.cancel(player, identity)
+            except Exception as error:
+                logger.warning("[Runtime] 取消请求失败 error=%s", type(error).__name__)
+        state.executing = state.pending = False
+        state.pending_request = state.pending_task = None

@@ -23,6 +23,8 @@ class EventType(StrEnum):
     ASSISTANT_MESSAGE = "assistant/message"
     TOOL_CALL = "tool/call"
     TOOL_RESULT = "tool/result"
+    PLAN = "plan/checkpoint"
+    STEERING = "steering/accepted"
     COMPACTION_START = "compaction/start"
     COMPACTION_SUMMARY = "compaction/summary"
     COMPACTION_END = "compaction/end"
@@ -72,4 +74,4 @@ class MemoryUnavailableError(AgentMemoryError):
 
 
 # Event data shape version. Bump when a migration is required.
-MEMORY_FORMAT_VERSION = 1
+MEMORY_FORMAT_VERSION = 2

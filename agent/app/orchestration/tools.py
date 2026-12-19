@@ -9,6 +9,8 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 
+from .models import UpdatePlanArgs
+
 
 def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -> tuple[list[dict], dict[str, str]]:
     """构建模型可见视图；完整 Node 目录继续供 Skill/HTTP 执行使用。
@@ -88,30 +90,7 @@ UPDATE_PLAN_TOOL = {
     "function": {
         "name": "update_plan",
         "description": "根据真实结果修改剩余计划；步骤是结果目标，不是固定工具调用。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "reason": {"type": "string", "maxLength": 300},
-                "goal": {"type": "string", "maxLength": 300},
-                "steps": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": 8,
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "title": {"type": "string", "minLength": 1, "maxLength": 200},
-                            "success_criteria": {"type": "string", "minLength": 1, "maxLength": 300},
-                            "status": {"type": "string", "enum": ["pending", "in_progress", "done", "blocked"]},
-                        },
-                        "required": ["title", "success_criteria"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-            "required": ["steps"],
-            "additionalProperties": False,
-        },
+        "parameters": UpdatePlanArgs.model_json_schema(),
     },
 }
 

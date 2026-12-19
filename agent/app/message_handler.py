@@ -36,7 +36,7 @@ class MessageHandler:
         self.tool_loop = tool_loop
         self.runtime = runtime
 
-    async def steer(self, request: MessageRequest) -> bool:
+    async def steer(self, request: MessageRequest) -> bool | dict:
         """Queue an in-flight instruction for the running runtime turn.
 
         Steering intentionally bypasses message rate limiting and does not start
@@ -46,6 +46,8 @@ class MessageHandler:
         config = self.settings
         if not config.tool_calling_enabled or self.runtime is None:
             return False
+        if callable(getattr(type(self.runtime), "accept_steering", None)):
+            return await self.runtime.accept_steering(request)
         return self.runtime.steer(request.player, request.message, request.generation)
 
     async def handle(self, request: MessageRequest) -> dict:

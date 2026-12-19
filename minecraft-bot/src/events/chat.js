@@ -181,8 +181,13 @@ function registerChatEvents(bot, logger = console, movement, perception, agent) 
       const deliver = async () => {
         if (!ready || currentGeneration !== generation) return null;
         if (agent.isActive?.(username) || isReceiptFinish(command)) {
-          const steered = await agent.steer?.(username, command);
-          if (steered?.accepted) return null;
+          const steered = await agent.steer?.(...requestArguments);
+          if (!ready || currentGeneration !== generation) return null;
+          if (steered?.uncertain) return { reply: '没能确认插话是否送达，请先查看当前任务。' };
+          if (steered?.accepted) {
+            if (steered.id) logger.log(`[Agent] 插话已接收 id=${steered.id} persisted=${steered.persisted}`);
+            return null;
+          }
         }
         return agent.message(...requestArguments);
       };

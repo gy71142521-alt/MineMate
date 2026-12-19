@@ -52,6 +52,21 @@ function setup(t, { config = {}, spawn = true } = {}) {
   return { bot, perception, calls };
 }
 
+test('计划快照在候选列表缓存命中时也按当前视线复查', t => {
+  const { bot, perception, calls } = setup(t);
+  bot.blockResults = [new Vec3(2, 64, 0)];
+  bot.blockNames['2,64,0'] = 'stone';
+  bot.canSeeBlock = () => false;
+  bot.canDigBlock = () => true;
+  assert.equal(perception.getWorldSnapshot().nearbyBlocks[0].visible, false);
+  bot.canSeeBlock = () => true;
+  const target = perception.getWorldSnapshot().nearbyBlocks[0];
+  assert.equal(target.visible, true);
+  assert.equal(target.diggable, true);
+  assert.equal(calls.findBlocks.length, 1);
+  assert.deepEqual(calls.mutations, []);
+});
+
 function addEntity(bot, { id, type = 'mob', name, kind, position, isValid = true, username }) {
   const entity = { id, type, name, kind, position: new Vec3(...position), isValid, username };
   bot.entities[id] = entity;

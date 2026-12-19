@@ -25,10 +25,13 @@ class Service:
 
 def service_commands(root: Path = ROOT) -> list[Service]:
     """固定启动入口，避免经过 npm/cmd 产生难以管理的中间服务进程。"""
-    python = root / "agent" / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    relative = Path(".venv") / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    python = root / "agent" / relative
+    if not python.is_file():
+        python = root / relative
     node = shutil.which("node")
     if not python.is_file():
-        raise RuntimeError("缺少 agent/.venv，请先按 README 创建 Python 环境并安装依赖。")
+        raise RuntimeError("缺少 agent/.venv 或根目录 .venv，请先按 README 创建 Python 环境并安装依赖。")
     if not node:
         raise RuntimeError("未找到 Node.js，请确认已安装并加入 PATH。")
     if not (root / "minecraft-bot/node_modules/mineflayer").is_dir():
@@ -37,6 +40,29 @@ def service_commands(root: Path = ROOT) -> list[Service]:
         Service("Python", (str(python), "-u", "-m", "app.main"), root / "agent"),
         Service("Node", (node, "src/index.js"), root / "minecraft-bot"),
     ]
+
+
+def node24() -> str:
+    """在生命周期线程中检查 PATH，避免阻塞 Tk。"""
+    seen = set()
+    failure = "版本不匹配"
+    for directory in os.get_exec_path():
+        if not os.path.isabs(directory):
+            continue
+        binary = shutil.which("node", path=directory)
+        if not binary or os.path.realpath(binary) in seen:
+            continue
+        seen.add(os.path.realpath(binary))
+        try:
+            version = subprocess.run([binary, "--version"], capture_output=True, timeout=2,
+                                     creationflags=NO_WINDOW, check=True).stdout.strip()
+            if version.startswith(b"v24."):
+                return binary
+        except (OSError, subprocess.SubprocessError) as error:
+            failure = type(error).__name__
+        if len(seen) >= 8:
+            break
+    raise RuntimeError(f"PATH 中未找到可运行的 Node.js 24（{failure}），请检查安装路径。")
 
 
 class Processes:
@@ -61,9 +87,13 @@ class Processes:
             env = {**os.environ, "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
                    "PYTHONUTF8": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
             try:
+                node = node24() if any(s.command[1:] == ("src/index.js",) for s in services) else None
                 for service in services:
+                    command = (node, "src/index.js") if node and service.command[1:] == ("src/index.js",) else service.command
+                    if command != service.command:
+                        self.log(service.name, f"[启动器] 使用 Node.js 24：{node}\n")
                     process = subprocess.Popen(
-                        service.command, cwd=service.directory, env={**env, **(service.environment or {})},
+                        command, cwd=service.directory, env={**env, **(service.environment or {})},
                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                         creationflags=NO_WINDOW,
                     )

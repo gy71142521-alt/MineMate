@@ -27,6 +27,12 @@ function safeReply(reply) {
   return `MineMate：${text}`.slice(0, 240);
 }
 
+function messageBody(player, message, { generation }) {
+  const body = { player, message };
+  if (Number.isSafeInteger(generation) && generation >= 0) body.generation = generation;
+  return JSON.stringify(body);
+}
+
 function createAgentClient(config = {}, { fetchImpl = fetch, clock = Date.now, logger = console } = {}) {
   const options = { ...DEFAULT_AGENT, ...config };
   const controllers = new Set();
@@ -58,7 +64,7 @@ function createAgentClient(config = {}, { fetchImpl = fetch, clock = Date.now, l
     try {
       const response = await fetchImpl(`${options.url}/api/agent/message`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ player, message: text }), signal: controller.signal,
+        body: messageBody(player, text, context), signal: controller.signal,
         redirect: 'error'
       });
       // 有界读取响应，超时同时覆盖响应体；不信任上游提供的错误文本。
@@ -102,21 +108,27 @@ function createAgentClient(config = {}, { fetchImpl = fetch, clock = Date.now, l
     try {
       const response = await fetchImpl(`${options.url}/api/agent/steer`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ player, message: text }),
+        body: messageBody(player, text, context),
         signal: controller.signal, redirect: 'error'
       });
       let size = 0;
       const chunks = [];
       for await (const chunk of response.body) {
         size += chunk.length;
-        if (size > 4096) { controller.abort(); return { accepted: false }; }
+        if (size > 4096) { controller.abort(); return { accepted: false, uncertain: true }; }
         chunks.push(Buffer.from(chunk));
       }
-      if (!response.ok) return { accepted: false };
+      if (!response.ok) return { accepted: false, uncertain: true };
       const body = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-      return { accepted: body?.success === true && body?.data?.accepted === true };
+      if (body?.success !== true || typeof body?.data?.accepted !== 'boolean') return { accepted: false, uncertain: true };
+      if (!body.data.accepted) return { accepted: false };
+      const { id, status, persisted } = body.data;
+      if (/^[a-f0-9]{32}$/.test(id) && status === 'accepted' && typeof persisted === 'boolean') {
+        return { accepted: true, id, status, persisted };
+      }
+      return { accepted: true };
     } catch {
-      return { accepted: false };
+      return { accepted: false, uncertain: true };
     } finally {
       clearTimeout(timer);
       steerControllers.delete(controller);

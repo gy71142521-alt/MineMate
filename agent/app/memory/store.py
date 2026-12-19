@@ -87,6 +87,10 @@ class SQLiteEventStore:
                 if row is None:
                     conn.execute("INSERT INTO memory_meta(key, value) VALUES('format_version', ?)",
                                  (str(MEMORY_FORMAT_VERSION),))
+                elif int(row["value"]) == 1 and MEMORY_FORMAT_VERSION == 2:
+                    # v2 只扩充事件词汇，不改表或既有 JSON。旧代码须拒绝未知事件。
+                    with conn:
+                        conn.execute("UPDATE memory_meta SET value='2' WHERE key='format_version' AND value='1'")
                 elif int(row["value"]) != MEMORY_FORMAT_VERSION:
                     raise MemoryStoreError(
                         f"记忆数据库格式版本不兼容：{row['value']} != {MEMORY_FORMAT_VERSION}。")

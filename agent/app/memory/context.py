@@ -58,7 +58,7 @@ def compact_world_snapshot(snapshot: Any, *, max_chars: int = 6000) -> str:
             for item in entities[:12] if isinstance(item, dict)
         ],
         "nearbyBlocks": [
-            {"name": item.get("name"), "position": item.get("position"), "distance": item.get("distance")}
+            {key: item.get(key) for key in ("name", "position", "distance", "visible", "diggable")}
             for item in blocks[:12] if isinstance(item, dict)
         ],
         "truncated": {"inventory": len(inventory) > 256, "entities": len(entities) > 12, "blocks": len(blocks) > 12},

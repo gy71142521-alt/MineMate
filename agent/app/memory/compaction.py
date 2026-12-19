@@ -8,6 +8,7 @@ tool calls are only compacted together with their results.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from dataclasses import dataclass
@@ -55,7 +56,11 @@ class DeterministicSummarizer:
     name = "deterministic"
 
     async def summarize(self, transcript: str, *, max_chars: int) -> str:
-        body = truncate_text(transcript.strip(), max_chars - 32)
+        body = transcript.strip()
+        if len(body) > max_chars - 60:
+            # 历史前缀不能挤掉最新的工具失败和剩余事项。
+            keep = max(1, (max_chars - 70) // 3)
+            body = body[:keep] + "\n…\n" + body[-2 * keep:]
         return (
             "## 对话压缩摘要\n"
             "以下为较早轮次的提取式摘要（非模型生成），用于保留事实与未完成事项：\n\n"
@@ -72,7 +77,9 @@ class ModelSummarizer:
 
     async def summarize(self, transcript: str, *, max_chars: int) -> str:
         text = await self.llm.summarize(transcript, max_tokens=max(256, min(1200, max_chars // 3)))
-        return truncate_text(str(text).strip(), max_chars)
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("invalid summary")
+        return truncate_text(text.strip(), max_chars)
 
 
 class AdaptiveSummarizer:
@@ -83,9 +90,11 @@ class AdaptiveSummarizer:
     def __init__(self, model_summarizer: ModelSummarizer | None, fallback: DeterministicSummarizer | None = None):
         self.model_summarizer = model_summarizer
         self.fallback = fallback or DeterministicSummarizer()
+        self.attempts = self.fallbacks = 0
 
     async def summarize(self, transcript: str, *, max_chars: int) -> str:
         if self.model_summarizer is not None:
+            self.attempts += 1
             try:
                 text = await self.model_summarizer.summarize(transcript, max_chars=max_chars)
                 if text.strip():
@@ -93,6 +102,8 @@ class AdaptiveSummarizer:
                 logger.warning("[Memory] 模型摘要为空，使用提取式摘要。")
             except Exception as error:
                 logger.warning("[Memory] 模型摘要失败，使用提取式摘要：%s", type(error).__name__)
+            self.fallbacks += 1
+            logger.warning("[Memory] 摘要降级累计 fallback=%d attempts=%d", self.fallbacks, self.attempts)
         return await self.fallback.summarize(transcript, max_chars=max_chars)
 
 
@@ -125,6 +136,9 @@ def build_transcript(events: list[SessionEvent], *, max_chars: int) -> str:
                 f"[工具] {data.get('tool')} {json.dumps(summary, ensure_ascii=False)} data={truncate_text(payload, 400)}"
             )
     text = "\n".join(lines)
+    if len(text) > max_chars >= 6:
+        head = (max_chars - 3) // 3
+        return text[:head] + "\n…\n" + text[-(max_chars - head - 3):]
     return truncate_text(text, max_chars)
 
 
@@ -226,6 +240,9 @@ async def compact_if_needed_async(
         return CompactionResult(summary=summary, shadowed_seqs=tuple(shadowed),
                                 tokens_before=tokens_before, tokens_after=tokens_after,
                                 start_seq=start.seq, summary_seq=summary_event.seq, end_seq=end.seq)
+    except asyncio.CancelledError:
+        session.append(EventType.COMPACTION_END, {"turn": current_turn, "error": {"type": "Cancelled"}})
+        raise
     except Exception as error:
         session.append(EventType.COMPACTION_END, {
             "turn": current_turn,

@@ -131,7 +131,17 @@ class MemoryManager:
             return
         self._last_activity[session.player.lower()] = self.clock()
         try:
-            await asyncio.to_thread(self.store.append, session.id, events)
+            # 取消 HTTP 时底层线程不会取消。等待本次事务结算，再移交玩家锁。
+            write = asyncio.create_task(asyncio.to_thread(self.store.append, session.id, events))
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                try:
+                    await write
+                except Exception as error:
+                    session.mark_degraded()
+                    logger.error("[Memory] 取消时写入失败 error=%s", type(error).__name__)
+                raise
         except Exception as error:
             session.mark_degraded()
             logger.error("[Memory] 持久化失败 session=%s events=%d error=%s",
@@ -150,7 +160,12 @@ class MemoryManager:
             before = session.last_seq
             turn = session.start_turn(now=now)
             session.add_user(message, now=now)
-            await self._persist(session, [event for event in session.events if event.seq > before])
+            try:
+                await self._persist(session, [event for event in session.events if event.seq > before])
+            except asyncio.CancelledError:
+                session.end_turn(turn, "cancelled")
+                await self._persist(session, [session.events[-1]])
+                raise
             logger.info("[Memory] 开始轮次 session=%s turn=%d events=%d",
                         session.id, turn, len(session.events))
             return MemoryTurn(session=session, turn=turn)
@@ -179,14 +194,14 @@ class MemoryManager:
             )
             if self.config.auto_compact:
                 before = turn.session.last_seq
-                result = await compact_if_needed_async(
-                    turn.session, self.policy, messages, tools, turn.turn,
-                    self.summarizer, source="auto",
-                )
-                # Persist marker events even when summarization failed; otherwise
-                # the next append would create a seq gap and degrade the session.
-                new_events = [event for event in turn.session.events if event.seq > before]
-                await self._persist(turn.session, new_events)
+                try:
+                    result = await compact_if_needed_async(
+                        turn.session, self.policy, messages, tools, turn.turn,
+                        self.summarizer, source="auto",
+                    )
+                finally:
+                    new_events = [event for event in turn.session.events if event.seq > before]
+                    await self._persist(turn.session, new_events)
                 if result is not None:
                     messages = turn.session.derive_messages(
                         system_prompt,
@@ -209,12 +224,26 @@ class MemoryManager:
             await self._persist(turn.session, [turn.session.events[-1]])
             return step
 
-    async def record_user(self, turn: MemoryTurn, message: str) -> None:
+    async def checkpoint(self, turn: MemoryTurn, plan: dict) -> None:
+        async with self._lock(turn.session.player):
+            if not turn.closed:
+                event = turn.session.append(EventType.PLAN, {"turn": turn.turn, "plan": plan})
+                await self._persist(turn.session, [event])
+
+    async def accept_steering(self, turn: MemoryTurn, identity: str, text: str) -> bool:
+        async with self._lock(turn.session.player):
+            if turn.closed:
+                return False
+            event = turn.session.append(EventType.STEERING, {"turn": turn.turn, "id": identity, "text": text})
+            await self._persist(turn.session, [event])
+            return not turn.session.degraded and getattr(self.store, "path", None) is not None
+
+    async def record_user(self, turn: MemoryTurn, message: str, steering_id: str | None = None) -> None:
         """Append a mid-turn user steering message to the event log."""
         async with self._lock(turn.session.player):
             if turn.closed:
                 return
-            turn.session.add_user(message)
+            turn.session.append(EventType.USER_MESSAGE, {"text": message, "steering_id": steering_id})
             await self._persist(turn.session, [turn.session.events[-1]])
 
     async def record_assistant(self, turn: MemoryTurn, content: str | None,
@@ -254,6 +283,7 @@ class MemoryManager:
         async with self._lock(turn.session.player):
             if turn.closed:
                 return
+            await self._persist(turn.session, turn.session.close_tool_batch(turn.turn))
             if turn.step_open:
                 turn.session.end_step(turn.turn, turn.step)
                 turn.step_open = False
@@ -285,6 +315,9 @@ class MemoryManager:
                 events = await asyncio.to_thread(self.store.load_events, record.id)
                 session = Session(record, events)
             data = session.stats()
+            if isinstance(self.summarizer, AdaptiveSummarizer):
+                data["summary_process_totals"] = {"attempts": self.summarizer.attempts,
+                                                  "fallbacks": self.summarizer.fallbacks}
             data["summary"] = session.summary_text()[:2000]
             db_path = getattr(self.store, "path", None)
             data["db_path"] = str(db_path) if db_path is not None else None

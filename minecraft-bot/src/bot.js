@@ -49,6 +49,7 @@ function startBot(config, { createBot = mineflayer.createBot, createMovement = c
 
   let bot;
   try {
+    require('./protocol').correctPotionCodec();
     bot = createBot(options);
   } catch (error) {
     logger.error(`[MineMate] ${describeError(error, config.auth)}`);

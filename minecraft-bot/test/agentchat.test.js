@@ -35,6 +35,20 @@ test('接收结束探测成功不重复转发，非接收阶段仍作为普通�
   }
 });
 
+test('插话回执丢失后不能转成新任务重发，代次传到原请求', async () => {
+  const bot = new EventEmitter(), sent = [], probes = [];
+  bot.username = 'MineMate'; bot.chat = text => sent.push(text);
+  bot.tools = { getState: () => ({ generation: 7 }) };
+  const agent = { isActive: () => true, steer: async (...args) => { probes.push(args); return { accepted: false, uncertain: true }; },
+    message: async () => assert.fail('不得重发') };
+  registerChatEvents(bot, { log() {}, error() {} }, null, null, agent);
+  bot.emit('spawn');
+  bot.emit('chat', 'Steve', '换成石镐');
+  await flush();
+  assert.deepEqual(probes, [['Steve', '换成石镐', { generation: 7 }]]);
+  assert.match(sent.join(''), /没能确认/);
+});
+
 test('自然语言异步转发并回复，follow/goto/stop 意图不会执行游戏动作', async () => {
   for (const intent of ['follow', 'goto', 'stop', 'query_status']) {
     const state = fixture(async () => ({ intent, arguments: {}, reply: '已识别，尚未执行' }));

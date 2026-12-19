@@ -1,5 +1,7 @@
 # Task 006.5：Skill 系统
 
+> 本文记录当时的阶段成果。最新能力、测试结果和待验收场景见[可靠性修复与验收](../reliability.md)。
+
 ## 阶段 A 交付范围
 
 阶段 A 建立了 Skill 接口、独立注册表、严格参数校验、执行适配、后台 API 和最终目标核验；当时生产注册表为空。当前已实现阶段 B 搜索、C 采集、D 合成和 E 熔炼，生产目录注册了 `explore_and_find`、`gather_resource`、`craft_item`、`smelt_item`，详见后文。LLM Skill 选择、Minecraft 进度回复留待阶段 F。Task 006 的自然语言 Tool Calling、本地聊天指令和显式后台任务接口继续使用原行为。
@@ -99,7 +101,7 @@ Skill 的 `execute(runtime, parameters)` 返回普通 JSON 对象；`verify(para
 
 内层结果稳定包含 execution_id、player、request_id、skill、success、status、data、error、verification、steps、calls、created_at、updated_at。status 为 pending/running/completed/failed/uncertain/cancelled。错误保留真实错误码；工具失败详情在 steps 中，未知异常只给固定提示，不输出内部堆栈。
 
-请求体最多 16 KiB，执行总时限默认 300 秒、最大 600 秒，工具调用默认 96 次、最大 192 次；单次等待最多 180 秒，轮询也消耗调用预算。与显式后台任务共用单执行槽和最多 64 条内存记录；不排队、不自动抢占、不跨重启恢复。相同玩家/request_id 重复提交返回原记录，内容或请求种类不同则 REQUEST_CONFLICT。
+请求体最多 16 KiB，执行总时限默认 300 秒、最大 600 秒，工具调用默认 96 次、最大 192 次；单次等待最多 180 秒，轮询也消耗调用预算。与显式后台任务共用单执行槽和最多 64 条内存记录；不排队、不自动抢占、不跨重启恢复。记录保留期内相同玩家/request_id 重复提交返回原记录，内容或种类不同则 REQUEST_CONFLICT。回收后 10 分钟内拒绝重放，详见[执行记录](task007-preparation.md#python-后台接口)。
 
 以上是直接 Skill HTTP/脚本请求的预算。自然语言 Runtime 每次选择 Skill 只计整轮 `TASK_MAX_TOOL_CALLS` 的1次，内部工具不扣整轮次数；每个 Skill 独立使用 `SKILL_MAX_TOOL_CALLS`（默认192、范围1～192），不使用整轮剩余次数。内部轮询、满包恢复继续计真实调用并受 Skill 上限/总超时约束，结果中的 `calls`/`steps` 不变。修改后重启 Python；详见[任务执行预算](../task-runtime.md#6-兜底与质量属性)。
 

@@ -31,7 +31,7 @@
 
 “请拿钻石斧挖指定方块”等自然语言不是新增的固定命令。它能否正确执行，还取决于模型是否选择了正确工具、参数及前置查询。`TOOL_CALLING_ENABLED=false` 时，自然语言主要返回意图和回复，不会执行游戏工具；`AGENT_CHAT_ENABLED` 也需要开启才能从游戏聊天转发。
 
-当前自然语言循环默认最多 4 次工具调用；模型一轮返回多个调用时会按顺序串行执行（单次最多 8 个），执行到失败、`pending` 或 `uncertain` 后停止同批剩余调用。它不会自动提交后台任务，也不是完整的多步骤自主规划系统。
+当前默认使用 `planned` 运行时，Planner 与 Executor 共用动态工具视图。模型一次最多请求 8 个工具，串行执行并在整批回执后追加提示。每次选择技能消耗一个外层调用名额，技能内部另有调用预算。旧 `legacy` 模式保留原工具循环。详见[任务执行架构](task-runtime.md)。
 
 资源名称不在 Python 中维护静态别名。涉及物品或方块的请求必须先调用 Node 工具 `resolve_resource`，从当前 Mineflayer 运行时 registry 返回真实 `name`、显示名和候选置信度；该 registry 包括当前版本和已加载的模组内容。候选为空或不唯一时必须澄清，不得猜测或执行；解析工具只读，不改变 Bot、背包或世界。
 
@@ -110,7 +110,7 @@
 
 跑步/潜行属于同步模式设置，在兼容的导航工具等待期间可调整；jump 等异步修改工具仍受单操作锁约束。已有导航目标时可以叠加跳跃，不代表能在尚未返回的另一个修改工具调用中并行启动跳跃；遇到 BUSY 应先等待或明确停止。
 
-`find_interaction_positions` 只接受完整安全支撑和两格空气，排除危险支撑及其他实体占用，默认最多检查 245 个网格、radius=4 时最多 405 个。它不移动、不转头、不设路径，也不缓存候选。返回 `pathVerified:false`；半砖等复杂站位可能被保守排除。
+`find_interaction_positions` 只接受完整安全支撑和两格空气，排除危险支撑及其他实体占用，默认最多检查 245 个网格、radius=4 时最多 405 个。它不移动、不转头、不设路径，也不缓存候选。当寻路器可用时，对最近最多 6 个候选各做一次有界 A* 探查，优先 `route_found`，保留未探查或结果未知的候选，排除明确无路者。`NO_SAFE_STAND` 表示没有符合约束的站位，`NO_LOCAL_PATH` 表示所选局部候选都没有安全路线。返回 `pathVerified:false`，到达后仍要复查。半砖等复杂站位可能被保守排除。
 
 **到达“附近”不保证已经能交互。** 后续挖掘/放置/攻击仍要通过实际距离和目标条件检查。当前没有独立注册的自由转头工具；跳起垫脚使用新工具`jump_place`，见[跳搭说明](excavation-tools.md)。
 
@@ -132,7 +132,7 @@
 
 基础挖掘拒绝空气、水、岩浆、基岩，以及名称匹配箱子、木桶、熔炉、潜影盒、刷怪笼和工作台等受保护目标。它不会因为一块矿石在脚下就自动改挖另一块。
 
-`mine_block` 观察目标变成空气后才返回 completed，`pickupVerified:false` 明确表示没有确认掉落物入包。Minecraft 可能在挖掘后自动把掉落物吸进背包；此时 `collect_item` 会返回 `ITEM_ENTITY_MISSING`，应先 `inspect_inventory` 核对数量，不要重复挖同一位置或反复调用拾取。挖铁矿不一定得到同名物品，现代版本可能得到 `raw_iron`；应按当前游戏结果查询和拾取。需要“采集到背包总数为 N”时，优先使用 `gather_resource` Skill，它会在拾取前检查库存并在最终背包核验。
+`mine_block` 用 `completionScope=block_removal` 表明只确认移除。`possibleDrops` 来自当前 registry，`inventoryDeltas` 记录候选物品调用前后净变化，不能据此归因掉落。观察目标变成空气后才返回 completed，`pickupVerified:false` 明确表示没有确认掉落物入包。Minecraft 可能在挖掘后自动把掉落物吸进背包；此时 `collect_item` 会返回 `ITEM_ENTITY_MISSING`，应先 `inspect_inventory` 核对数量，不要重复挖同一位置或反复调用拾取。挖铁矿不一定得到同名物品，现代版本可能得到 `raw_iron`；应按当前游戏结果查询和拾取。需要“采集到背包总数为 N”时，优先使用 `gather_resource` Skill，它会在拾取前检查库存并在最终背包核验。
 
 `canSeeBlock` 检查射线遮挡，不要求当前已经朝向方块；Mineflayer 默认挖掘会转向目标。背对目标与隔墙是两种情况，转头不能消除实体障碍。采集 Skill 遇到有限遮挡时才调用 `clear_path`，清障后重新检查，不会打开全局自动挖掘。
 
@@ -155,7 +155,7 @@
 
 | 工具 | 参数示例 | 能做什么 | 范围与限制 |
 | --- | --- | --- | --- |
-| `collect_item` | `{"item_name":"raw_iron","radius":8}` | 接近并拾取指定名称的有效掉落物，核对背包增量 | radius 可选 1～8、默认 8；可选 entity_id 精确指定实体；无数量参数。先用 `nearby_entities.itemName` 确认真实名称；指定 entity_id 但名称不符会返回 `ITEM_MISMATCH`。接近后最多等待约 5 秒确认背包增量；未确认返回 uncertain，不要反复重试 |
+| `collect_item` | `{"item_name":"raw_iron","radius":8}` | 接近并拾取指定名称的有效掉落物，核对背包增量 | radius 可选 1～8、默认 8；可选 entity_id 精确指定实体；无数量参数。先用 `nearby_entities.itemName` 确认真实名称；指定 entity_id 但名称不符会返回 `ITEM_MISMATCH`。最多约 5 秒核对入包。明确无路返回 `ITEM_UNREACHABLE`，到期仍在地面返回 `ITEM_STILL_ON_GROUND`，`error.details` 包含实体 ID、位置、距离、寻路状态与库存变化。消失且未确认入包返回 `uncertain`。先核对库存，不重发 |
 | `equip_item` | `{"item_name":"diamond_sword","destination":"hand"}` | 将指定物品装备到目标位置并验证名称 | destination 必填，可选 hand、off-hand、head、torso、legs、feet |
 | `consume_item` | `{"item_name":"enchanted_golden_apple"}` | 装备并食用当前支持的食物、牛奶或蜂蜜，核对物品减少 | 一次消费操作，不支持按数量连续进食；未确认数量下降返回 uncertain |
 | `drop_item` | `{"item_name":"oak_planks","count":4}` | 按名称数量丢弃，核对背包减少量；玩家要求或拾取满包后由模型择物 | count 必填整数 1～16；允许任何物品及最后一件，无价值白名单；较多数分批 |
@@ -219,7 +219,7 @@
 | `smelt_item` | `{"position":{"x":10,"y":64,"z":8},"action":"start","item_name":"raw_iron","fuel_name":"coal","count":2}` | 普通熔炉分阶段 start/status/take | position/action 必填；count 与 fuel_count 上限统一 64；count 默认 1，未指定 fuel_count 时计算需求，超过单槽容量则在投料前拒绝 |
 | `furnace_add_input` | `{"position":{"x":10,"y":64,"z":8},"item_name":"raw_iron","count":3}` | 向空原料槽添加、向同类原料槽补充本次数量 | count 必填 1～64；校验配方/输出类型/真实堆叠容量；不覆盖已有不同物品 |
 | `furnace_add_fuel` | `{"position":{"x":10,"y":64,"z":8},"count":1}` | 添加/补充燃料，省略 fuel_name 时自动选择 | count 可选 1～64、默认 1；空槽优先煤炭；非空槽只补同类，不能混放 |
-| `furnace_take_output` | `{"position":{"x":10,"y":64,"z":8},"item_name":"iron_ingot"}` | 独立取出当前输出整栈，包含满栈 64 个 | count 可选 1～64，显式给出须等于当前整栈；加工中也可取，不支持部分取出 |
+| `furnace_take_output` | `{"position":{"x":10,"y":64,"z":8},"item_name":"iron_ingot"}` | 独立取出当前输出整栈，包含满栈 64 个 | count 可选 1～64，显式给出须等于当前整栈。`wait_seconds` 可选 0～15，默认 0，只在同工艺下等待。加工中也可取，最多一次整栈操作 |
 
 ### 10.1 合成的具体边界
 

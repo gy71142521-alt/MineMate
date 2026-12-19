@@ -275,7 +275,7 @@ async def agent_steer(request: MessageRequest) -> JSONResponse:
         if not accepted:
             accepted = await message_handler.steer(request)
         logger.info("[HTTP] /api/agent/steer player=%s accepted=%s", request.player, accepted)
-        return JSONResponse(status_code=200, content=success({"accepted": accepted}))
+        return JSONResponse(status_code=200, content=success(accepted if isinstance(accepted, dict) else {"accepted": accepted}))
     finally:
         diagnostics.reset_request_id(token)
 

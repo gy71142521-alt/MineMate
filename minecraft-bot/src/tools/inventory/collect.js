@@ -1,5 +1,5 @@
 const { object, text, number, describe } = require('../schema');
-const { ensure, distance, count, state } = require('../common');
+const { ensure, distance, count, state, plainPosition, ToolError } = require('../common');
 const { goals: { GoalNear } } = require('mineflayer-pathfinder');
 const { hasInventorySpace } = require('./space');
 module.exports = function registerCollect(registry) {
@@ -29,7 +29,19 @@ module.exports = function registerCollect(registry) {
       ensure(entity, 'ITEM_ENTITY_MISSING', '范围内没有指定的掉落物实体；可能已被自动拾取，请查看背包确认。');
       ensure(hasInventorySpace(bot, a.item_name), 'INVENTORY_FULL', '背包没有可接收物品的空间。');
       const before = count(bot, a.item_name);
-      let goal, goalPosition;
+      let goal, goalPosition, pathStatus;
+      const update = result => {
+        if (goal && bot.pathfinder.goal === goal) pathStatus = result.status;
+      };
+      bot.on('path_update', update);
+      ctx.cleanup(() => bot.removeListener('path_update', update));
+      function unreachable(code) {
+        const error = new ToolError(code, '当前安全路径未能拾取，掉落物仍在地面。先核对背包，换目标或结束。');
+        error.details = { entityId: entity.id, item: a.item_name, position: plainPosition(entity.position),
+          stillPresent: true, pathStatus: pathStatus ?? 'unknown', distance: distance(bot.entity.position, entity.position),
+          inventoryDelta: count(bot, a.item_name) - before };
+        throw error;
+      }
       ctx.cleanup(() => { if (bot.pathfinder.goal === goal) { bot.pathfinder.setGoal(null); bot.clearControlStates(); } });
       const aimAndNavigate = async () => {
         // 每次恢复/换站位后重新读取真实坐标，不能沿用丢弃前的朝向或缓存路线。
@@ -39,27 +51,31 @@ module.exports = function registerCollect(registry) {
         if (!entity.isValid || bot.entities[entity.id] !== entity) return -1;
         ensure(distance(bot.entity.position, entity.position) <= (a.radius ?? 8), 'OUT_OF_RANGE', '掉落物离开本次拾取范围。');
         goalPosition = entity.position.clone();
+        pathStatus = null;
         goal = new GoalNear(goalPosition.x, goalPosition.y, goalPosition.z, 0.5);
         bot.pathfinder.setGoal(goal);
         return 0;
       };
       const initialDelta = await aimAndNavigate();
       if (initialDelta > 0) return state('completed', { item: a.item_name, collected: initialDelta, entityId: entity.id });
-      if (initialDelta < 0) return state('uncertain', { item: a.item_name, collected: 0, reason: '重新定位时实体消失但未确认背包增量。' });
+      const lost = () => state('uncertain', { item: a.item_name, entityId: entity.id, collected: 0,
+        stillPresent: false, reason: '实体消失但未确认背包增量。' });
+      if (initialDelta < 0) return lost();
       for (let i = 0; i < 25; i++) {
         await ctx.pause(200);
         const delta = count(bot, a.item_name) - before;
         if (delta > 0) return state('completed', { item: a.item_name, collected: delta, entityId: entity.id });
-        if (!entity.isValid || bot.entities[entity.id] !== entity) return state('uncertain', { item: a.item_name, collected: 0, reason: '实体消失但未确认背包增量。' });
+        if (!entity.isValid || bot.entities[entity.id] !== entity) return lost();
         ensure(distance(bot.entity.position, entity.position) <= (a.radius ?? 8), 'OUT_OF_RANGE', '掉落物离开本次拾取范围。');
         if (distance(entity.position, goalPosition) > 0.75) {
           const movedDelta = await aimAndNavigate();
           if (movedDelta > 0) return state('completed', { item: a.item_name, collected: movedDelta, entityId: entity.id });
-          if (movedDelta < 0) return state('uncertain', { item: a.item_name, collected: 0, reason: '重新定位时实体消失但未确认背包增量。' });
+          if (movedDelta < 0) return lost();
+        } else if (pathStatus === 'noPath' && distance(bot.entity.position, entity.position) > 1.5) {
+          unreachable('ITEM_UNREACHABLE');
         }
       }
-      return state('uncertain', { item: a.item_name, collected: 0, entityId: entity.id,
-        reason: '未在有限等待内确认拾取；物品可能卡在坑里或被遮挡，不要反复重试同一物品。' });
+      unreachable('ITEM_STILL_ON_GROUND');
     }
   });
 };

@@ -60,6 +60,20 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(services[1].command, ("node.exe", "src/index.js"))
             self.assertEqual([service.directory for service in services], [root / "agent", root / "minecraft-bot"])
 
+    def test_root_venv_and_node24_later_on_path(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+            python.parent.mkdir(parents=True)
+            python.touch()
+            (root / "minecraft-bot/node_modules/mineflayer").mkdir(parents=True)
+            with patch.object(launcher.shutil, "which", return_value="node"):
+                self.assertEqual(launcher.service_commands(root)[0].command[0], str(python))
+            with patch.object(launcher.os, "get_exec_path", return_value=[".", directory, directory]), \
+                 patch.object(launcher.shutil, "which", side_effect=["node26", "node24"]), \
+                 patch.object(launcher.subprocess, "run", side_effect=[Mock(stdout=b"v26.0.0"), Mock(stdout=b"v24.1.0")]):
+                self.assertEqual(launcher.node24(), "node24")
+
     def test_real_two_processes_stream_stdout_stderr_and_stop(self):
         # 没有换行的输出也应立即收到；一个中文字符故意分两次写入。
         first = "import os,time; b='中文实时'.encode('utf-8'); os.write(1,b[:2]); time.sleep(.05); os.write(1,b[2:]); os.write(2,b' stderr'); time.sleep(60)"

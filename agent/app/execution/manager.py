@@ -53,6 +53,8 @@ class TaskManager:
         self._work: dict[str, asyncio.Task] = {}
         self._admission = asyncio.Lock()
         self._closed = False
+        # 完整账本只保留最近 64 项，回收后短期保留请求键，避免旧 ID 重放副作用。
+        self._retired: dict[tuple[str, str], float] = {}
 
     async def submit(self, request: TaskRequest) -> dict:
         def prepare(catalog: dict) -> None:
@@ -79,7 +81,8 @@ class TaskManager:
         return await self.submit_program(request, prepare)
 
     async def submit_program(self, request: ExecutionRequest, prepare: Callable[[dict], None],
-                             program: Callable[["ExecutionContext"], Awaitable[None]] | None = None) -> dict:
+                             program: Callable[["ExecutionContext"], Awaitable[None]] | None = None,
+                             *, expected_context: dict | None = None) -> dict:
         """只接受进程内注册的程序，复用原执行槽；HTTP 不接受可执行内容。"""
         async with self._admission:
             if self._closed:
@@ -92,13 +95,35 @@ class TaskManager:
                     return self.view(record["task_id"])
             if any(not work.done() for work in self._work.values()):
                 raise LLMError(409, "TASK_BUSY", "已有后台任务，请先取消后再提交。")
-            # 不驱逐记录后接受同一 ID，避免误认为全局持久幂等。重启后任务不会自动恢复。
-            if len(self.records) >= 64:
-                raise LLMError(429, "TASK_HISTORY_FULL", "本进程任务记录已满，请保存记录后重启 Agent。")
+            now = time.monotonic()
+            self._retired = {key: expiry for key, expiry in self._retired.items() if expiry > now}
+            if (request.player.lower(), request.request_id) in self._retired:
+                raise LLMError(409, "REQUEST_EXPIRED", "该任务的详细回执已过期，不能重放。请先核对现场。")
+            if len(self.records) >= 64 and len(self._retired) >= 1024:
+                raise LLMError(429, "TASK_HISTORY_FULL", "短期请求记录已满，请稍后再试。")
             catalog, context = await self.client.session()
+            if expected_context is not None and expected_context != context:
+                raise LLMError(409, "STALE_TASK", "原任务已失效，不能在新的游戏会话中续跑。")
             prepare(catalog)
-            acquired = await self.client.lease("acquire", request.player, context)
+            acquiring = asyncio.create_task(self.client.lease("acquire", request.player, context))
+            try:
+                acquired = await asyncio.shield(acquiring)
+            except asyncio.CancelledError:
+                # HTTP 请求可能已到达 Node。等待有时限的原响应，只释放这一次取得的租约。
+                try:
+                    acquired = await acquiring
+                    await self.client.lease("release", request.player,
+                                            {**context, "leaseId": acquired["lease"]["leaseId"]})
+                except Exception as error:
+                    logger.warning("[Execution] 取消申请时无法确认租约释放 error=%s", type(error).__name__)
+                raise
             context = {**context, "leaseId": acquired["lease"]["leaseId"]}
+            if len(self.records) >= 64:
+                # 上方已拒绝所有在途任务，在同一准入锁内只回收最老的已结算记录。
+                oldest = next(iter(self.records))
+                retired = self.records.pop(oldest)
+                self._work.pop(oldest)
+                self._retired[retired["player"].lower(), retired["request_id"]] = time.monotonic() + 600
             task_id = uuid.uuid4().hex
             record = {"task_id": task_id, "player": request.player, "request_id": request.request_id, "status": "pending",
                       "created_at": time.time(), "updated_at": time.time(), "steps": [], "ledger": [], "error": None,

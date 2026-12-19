@@ -1,6 +1,6 @@
 # MineMate 测试启动器
 
-在项目根目录双击 `start-minemate.cmd`。它使用 `agent/.venv` 中的 Python，需先完成 Node、Python 依赖安装。也可在项目根目录运行：
+在项目根目录双击 `start-minemate.cmd`。优先使用 `agent/.venv`，其次使用项目根目录 `.venv`。请在对应环境安装 Python 依赖。服务启动线程从 PATH 的绝对目录中检查最多 8 个不同的 Node 可执行文件，每次检查最多 2 秒，使用首个 Node 24。无匹配版本时报告错误。也可在项目根目录运行：
 
 ```powershell
 .\agent\.venv\Scripts\python.exe .\launcher.py

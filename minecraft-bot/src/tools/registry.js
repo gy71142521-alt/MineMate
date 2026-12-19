@@ -26,6 +26,14 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
         // 正常 release 是任务边界，后续 Runtime 步骤仍属于同一代任务。
         // 过期/异常撤销才递增 generation 并使旧请求失效。
         if (reason !== 'released') cancel(previous.username, true);
+        else {
+          // Python 可能在等待 HTTP 时取消 Skill。只中止该租约尚未结算的动作；
+          // 底层 Promise 的 finally 仍负责释放互斥锁。
+          if (active?.leaseId === previous.leaseId) {
+            active.controller.abort(new ToolError('CANCELLED', '任务已释放控制权，请核对已发生的操作。'));
+          }
+          if (pendingMovement?.leaseId === previous.leaseId) pendingMovement = null;
+        }
       }
     } });
   function cancel(username, internal = false, requestId = null) {
@@ -76,7 +84,8 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
     if (running >= 4) return fail(name, 'BUSY', '并发工具请求已达到上限。');
     running += 1;
     const controller = new AbortController();
-    const token = { controller, name, username, requestId, compatibleControls: definition.compatibleControls === true };
+    const token = { controller, name, username, requestId, leaseId: context.leaseId,
+      compatibleControls: definition.compatibleControls === true };
     if (definition.mutates !== false) { active = token; if (!definition.preserveMovement) pendingMovement = null; }
     const cleanups = [];
     const check = () => {
@@ -142,7 +151,9 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
         // 未预期异常保留堆栈，便于定位；已知工具错误只输出程序定义的 code/message。
         logger.error(`[Tools] ${name} 未预期异常 request=${requestId ?? '-'}`, error);
       }
-      return fail(name, known ? error.code : 'EXECUTION_FAILED', known ? error.message : '工具执行失败，请查询游戏状态。');
+      const result = fail(name, known ? error.code : 'EXECUTION_FAILED', known ? error.message : '工具执行失败，请查询游戏状态。');
+      if (known && error.details) result.error.details = error.details;
+      return result;
     } finally { controller.signal.removeEventListener('abort', onAbort); }
   }
   function execute(name, args, username, requestId, context = {}) {

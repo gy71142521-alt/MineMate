@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from ..execution.models import InventoryCheck
 
 
 class StrictModel(BaseModel):
@@ -15,10 +16,28 @@ class PlanStep(StrictModel):
     title: str = Field(min_length=1, max_length=200)
     success_criteria: str = Field(min_length=1, max_length=300)
     status: Literal["pending", "in_progress", "done", "blocked"] = "pending"
+    skill: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
+    verify_inventory: InventoryCheck | None = None
+
+
+class Goal(StrictModel):
+    kind: Literal["action", "inventory", "query", "conversation", "auto"] = "auto"
+    verify_inventory: list[InventoryCheck] = Field(default_factory=list, max_length=8)
+    dimension: str | None = Field(default=None, min_length=1, max_length=100)
+    required_skill: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,63}$")
+
+    @model_validator(mode="after")
+    def inventory_conditions(self):
+        if self.kind == "inventory" and not self.verify_inventory:
+            raise ValueError("inventory goal needs a measurable condition")
+        if len({check.item for check in self.verify_inventory}) != len(self.verify_inventory):
+            raise ValueError("combine repeated inventory goals")
+        return self
 
 
 class PlanDecision(StrictModel):
     mode: Literal["direct", "plan"]
+    outcome: Goal = Field(default_factory=Goal)
     goal: str | None = Field(default=None, max_length=300)
     steps: list[PlanStep] = Field(default_factory=list, max_length=8)
     reason: str | None = Field(default=None, max_length=300)
@@ -37,6 +56,7 @@ class PlanDecision(StrictModel):
 
 
 class UpdatePlanArgs(StrictModel):
+    outcome: Goal | None = None
     reason: str | None = Field(default=None, max_length=300)
     goal: str | None = Field(default=None, max_length=300)
     steps: list[PlanStep] = Field(min_length=1, max_length=8)

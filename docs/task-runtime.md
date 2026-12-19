@@ -6,7 +6,7 @@
 - 复杂任务先产生结果导向的计划，再逐步行动；
 - 工具失败/pending/uncertain 作为 observation 回填，不直接结束；
 - 任务是否结束由模型调用 `finish_task` 决定；
-- Harness 只做兜底，保证死循环、连续错误、调用超限、超时一定会结束。
+- 运行时复核完成证据，对重复错误、持续无进展、超时和调用超限设置上限。
 
 ## 1. 入口与模式
 
@@ -44,23 +44,29 @@ Node 聊天
 `Planner` 只做分类与计划，不执行工具：
 
 ```json
-{"mode":"direct","reason":"一步就能完成"}
+{"mode":"direct","outcome":{"kind":"action"},"reason":"一步就能完成"}
 ```
 
 或：
 
 ```json
-{"mode":"plan","goal":"做一把木斧头","steps":[
+{"mode":"plan","goal":"做一把木斧头",
+ "outcome":{"kind":"inventory","required_skill":"craft_item",
+            "verify_inventory":[{"item":"wooden_axe","mode":"increase","count":1}]},
+ "steps":[
   {"title":"准备木板和木棍","success_criteria":"背包有足够材料"},
   {"title":"准备好工作台","success_criteria":"工作台已放置且可交互"},
-  {"title":"合成木斧","success_criteria":"背包新增木斧"}
+  {"title":"合成木斧","skill":"craft_item","success_criteria":"背包新增木斧",
+   "verify_inventory":{"item":"wooden_axe","mode":"increase","count":1}}
 ]}
 ```
 
 - 只看到工具名称/描述摘要，不直接调用工具；
 - 输出经过严格 Pydantic 校验；
 - 最多 8 步；步骤必须是结果目标，不写坐标/内部参数；
-- 规划失败最多重试 2 次，再回退 direct（并记录 warning）。
+- 默认共尝试 2 次，无效输出回退 direct 并记录警告。两种模式均应用站位、未知结果和终态守卫。
+
+`outcome.kind` 可选 `inventory`、`action`、`query`、`conversation` 或兼容值 `auto`。库存终态须列出 1～8 个不同物品。`increase` 以轮次起点为基线，`at_least` 看最终总数，`dimension` 指定终点维度。终态用新读取的世界快照复核。单步 `verify_inventory` 使用该次技能前后的证据。只有技能独立核验通过且符合步骤条件才标记 `done`。文字步骤保留为参考。改计划不能自行降低条件，收到插话后可给新目标和新条件，重新取基线。
 
 ## 4. Executor 与错误回填
 
@@ -75,7 +81,7 @@ Node 聊天
 - 同一工具（例如 `collect_item`）累计失败/`uncertain` 3 次会追加提示，累计 5 次会兜底结束，避免“失败→查库存→再失败”的交叉循环；
 - 发送前还有工具协议检查：缺失的 tool result 会补一条失败结果并记录 warning，避免上下文恢复或分支遗漏造成 400。
 
-模型可调用 `update_plan` 替换剩余步骤，Harness 校验后追加新计划上下文。
+模型可调用 `update_plan` 替换剩余步骤，校验后追加新计划上下文。没有安全站位、同一目标两次视线失败或附近两次导航失败后，直接工具的局部重复尝试会收到 `TARGET_ABANDONED`。连续 6 次无进展提示更换来源或修改计划，达到 10 次停止。插话和失败提示只能在整批工具回执之后加入。
 
 如果目标与已注册 Skill 匹配，模型优先调用：
 
@@ -126,7 +132,7 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 - 连续两次只输出文字仍未结束时，Harness 兜底结束；
 - Harness 兜底只产生“我先停一下，还没弄完”之类的诚实回复，不把未完成说成完成；
 - 模型决定 `completed` 后，Harness 不额外做目标验证；真实工具结果仍由模型在 summary 中负责核对；
-- 若模型在 `finish_task` 前已经写了自然语言回复，`completed` 时优先用那句，避免再用工具 summary 覆盖成状态播报；`partial/blocked` 仍用显式 summary，防止把未完成说成完成。
+- 模型请求 `completed` 时先检查移动、操作、指定的 Skill 与库存或维度证据。缺证据会改为 `partial` 并说明原因。若模型在 `finish_task` 前已经写了自然语言回复，核验通过才优先用那句，避免再用工具 summary 覆盖成状态播报；`partial/blocked` 仍用显式 summary，防止把未完成说成完成。
 
 ## 6. 兜底与质量属性
 
@@ -149,7 +155,7 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 
 导航额外有任务级保护：`goto_position` 的 `NAVIGATION_FAILED` / `TARGET_OCCUPIED` 累计 3 次会提示模型停止重复，累计 5 次直接兜底结束；`arrival_range=0` 的目标脚部/头部被占用时 Node 直接拒绝，不再交给寻路器反复失败。
 
-Node 侧 `AGENT_TIMEOUT_MS` 默认已调整为 150000；如果它小于 `TASK_TIMEOUT`，Node 会先断开 HTTP，Agent 任务会被取消。修改超时后需要同时重启 Node/Python。
+Node 侧 `AGENT_TIMEOUT_MS` 默认已调整为 150000；如果它小于 `TASK_TIMEOUT × 1000`，Node 会先断开 HTTP，Agent 任务会被取消。修改超时后需要同时重启 Node/Python。
 
 ## 7. 运行中插话（Steering）
 
@@ -169,25 +175,25 @@ Node 发现该玩家有活动 Agent 请求
 
 - 插话只在**工具批次完成后**插入，不会打断正在执行的 Node 工具；
 - 不自动取消当前 turn，也不由 Harness 解析“停止/换目标”；由模型根据插话语义决定 `stop_movement` / `update_plan` / `finish_task`；
-- 每个 turn 最多排队 8 条；`POST /api/agent/steer` 返回 `{accepted:true|false}`；
+- 每位玩家同时最多排队 8 条。普通插话确认包含 `accepted`、`id`、`status`、`persisted`。接收入库的结束信号仍只返回 `accepted`，直接唤醒等待。
 - 没有活动 turn 时 Node 回退到普通 `/api/agent/message`；
 - 插话写入当前 turn 的 `user/message`，因此下一轮记忆能看到；
-- 这是内存 inbox，不是跨重启持久队列；任务刚好结束时的竞态可能丢弃已排队插话；
+- 接收与结束共享锁，终态核验后再次排空并关闭接收。网络回执未知时不重投。可从 `GET /api/agent/memory/{player}` 查看最近 32 条记录。`accepted` 表示排队，`consumed` 表示写入本轮用户消息，`answered` 表示消费后本轮正常给出终态答复，未答复即中断为 `deferred`。这些状态不证明目标达成。`persisted=false` 时没有跨重启保证。
 - 固定 `停止` 仍是最高优先级的旧指令路径：它会 abort 当前请求并停止移动，不等模型处理。
 
 ## 8. 与记忆的关系
 
 - 任务使用原有 `MemoryManager`：begin turn、system prompt、历史上下文、tool call/result、finish 后的最终 assistant 都写入事件日志；
 - `update_plan` 和 `finish_task` 是 Python 控制工具，也在记忆里留下 tool call/result；
-- 计划本身目前是**单轮内**上下文，不单独持久化成 plan 事件；跨轮继续复杂任务仍依赖对话历史/摘要；
+- 计划创建、修改与工具批次结算时写入 `plan/checkpoint`。从原始事件恢复最近计划的未完成状态和最近 8 条尝试，压缩后仍可查。最近 8 条延后处理的插话只作提示。重启不重放动作，不恢复租约。玩家明确要求继续时重新核对现场。
 - 记忆上下文不可用时回退到无记忆上下文，任务运行不被阻断。
 
 ## 9. 路径选择与兼容
 
 - `planned`：默认，使用 Planner + Executor + finish/update_plan + 兜底；
 - `legacy`：保留原 ToolLoop（失败即结束、单轮调用预算），用于回归或临时降级；
-- Skill `/api/agent/skills/execute` 和后台 `/api/agent/tasks` 完全不动；
-- Skill 的自然语言自动路由仍不在本轮范围。
+- Skill `/api/agent/skills/execute` 和后台 `/api/agent/tasks` 继续共用一个执行槽。最多保留 64 份完整记录，只淘汰已结算记录。
+- 自然语言使用动态技能视图，技能选择仍由模型完成。见[组合路径、回归和边界](reliability.md)。
 
 ## 10. 测试
 

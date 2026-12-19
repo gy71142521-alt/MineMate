@@ -119,10 +119,21 @@ module.exports = function registerFurnaceTools(registry) {
       position: describe(position, '目标普通熔炉的整数方块坐标。'),
       item_name: describe(text, '输出槽中要取出的物品真实名称，必须与当前产物一致。'),
       count: describe(number(1, 64, true), '可选：必须等于当前输出整栈数量；不支持部分取出。'),
+      wait_seconds: describe(number(0, 15, true), '明确要等成品时，最多观察同一炉 0～15 秒，默认 0。只取一次，不补料。'),
     }, ['position', 'item_name']),
     execute(ctx, a) {
       return interact(ctx, a.position, 'furnace', async (window, adapter) => {
-        const { bot } = ctx, product = window.outputItem();
+        const { bot } = ctx;
+        // 等待阶段不提交转移。仅相同工艺允许运行，取出前仍按最新整栈复查。
+        for (let i = 0; i < (a.wait_seconds ?? 0) * 4; i++) {
+          const output = window.outputItem();
+          if (output && (output.name !== a.item_name || output.count >= (a.count ?? 1))) break;
+          if (SMELTING[window.inputItem()?.name] !== a.item_name) break;
+          await ctx.pause(250);
+          ctx.check();
+          ensure(bot.currentWindow === window, 'WINDOW_CLOSED', '等待时窗口已关闭，未取出。');
+        }
+        const product = window.outputItem();
         ensure(product?.name === a.item_name && product.count > 0, 'OUTPUT_NOT_READY', '输出槽没有指定名称的产品。');
         ensure(a.count === undefined || product.count === a.count, 'OUTPUT_COUNT_MISMATCH', '本工具取出当前输出整栈，指定数量须与实际整栈数量相同；不支持部分取出。');
         ensure(Number.isInteger(window.inventoryStart) && Number.isInteger(window.inventoryEnd) && Array.isArray(window.slots), 'NOT_READY', '熔炉背包槽位尚不可读。');

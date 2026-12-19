@@ -44,6 +44,8 @@ agent/app/memory/
 | `assistant/message` | 模型回复（content 或 tool_calls） |
 | `tool/call` | 模型请求的工具调用（仅日志审计；surface 由 assistant 承载） |
 | `tool/result` | 与 assistant tool_call 配对的真实工具结果 |
+| `plan/checkpoint` | 已校验的计划、可验证步骤、终态条件及近期执行记录 |
+| `steering/accepted` | 玩家插话及回执 ID，消费时用同 ID 的 `user/message` 配对 |
 | `compaction/start` | 压缩开始（持久锁标记） |
 | `compaction/summary` | 摘要 + 被遮蔽事件 seq + token 记账 |
 | `compaction/end` | 压缩结束；失败时带 `error` |
@@ -52,8 +54,8 @@ agent/app/memory/
 
 1. 最新 `system/message` 作为 system；
 2. 若存在 `compaction/summary`，插入一条带 `<compacted-summary>` 的用户角色检查点；
-3. 按日志顺序投影未被遮蔽的 `user/message`、`assistant/message`、`tool/result`；
-4. 工具调用必须按 `call_id` 全部配对，缺结果的块整块丢弃并告警；
+3. 从原始事件提取最近未完成计划与未答复插话，作为历史参考。按日志顺序投影未被遮蔽的 `user/message`、`assistant/message`、`tool/result`；
+4. 工具调用按 `call_id` 配对。取消、超时或重启修复时保留已收到的回执，给中断尾批缺项追加 `INTERRUPTED`。历史上已闭合且仍不完整的块隔离并告警。
 5. 超过 `MEMORY_MAX_TOOL_RESULT_CHARS` 的历史工具结果截断为带 `_truncated` 的 JSON；
 6. 最后追加**不持久化**的当前世界快照和本地时间，作为本轮上下文。
 
@@ -114,10 +116,12 @@ memory_events(session_id, seq, time, type, data)  -- data 为 JSON
 - 进程内用 `threading.RLock` 串行化 SQLite 访问，异步层用 `asyncio.to_thread`；
 - 每个玩家一个 `asyncio.Lock`，避免并发 turn；
 - 加载时 `Session.repair()` 关闭残留的 step/turn/compaction 标记；
-- 未完成的 assistant/tool 配对不从派生 surface 发送，避免协议错误；
+- 格式 2 扩展事件类型。打开版本 1 库时更新 `memory_meta.format_version`，原始事件和表结构保持不变。其他不兼容版本拒绝打开。若需使用旧程序，先备份并保留旧版本的数据库。
 - 数据库损坏或磁盘不可写时，记忆操作降级并记录日志，聊天继续，不把 Bot 卡死。
 
 `MEMORY_SESSION_IDLE_DAYS` 控制会话切分；默认 30 天，0 表示不按时间切分。旧会话仍保留在数据库中，但新消息会创建新会话。
+
+摘要接口空输出或失败时回退为保留开头和最新结果的提取式摘要。取消压缩会补 `compaction/end` 并继续传播取消。`summary_process_totals` 记录本进程模型摘要尝试和降级次数。
 
 ## 6. API
 

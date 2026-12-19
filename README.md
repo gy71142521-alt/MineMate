@@ -6,7 +6,7 @@ Minecraft Java Edition AI 玩伴。Node.js 负责游戏控制，Python Agent 负
 
 日志的级别、请求 ID、脱敏规则和常见错误码排查见 [日志与诊断说明](docs/logging.md)。
 
-已知兼容问题（未修复）：当前依赖在原版 1.21.1 中读取含喷溅型粗制药水的箱子可能导致 `open_container` 超时，本地已发现药水协议字段不匹配。复现记录、验证范围及临时处理见[容器管理指南的已知问题](docs/container-management.md#已知问题原版-1211-药水导致开箱超时未修复)。
+原版 1.21.1 的药水开箱问题已有协议兼容处理，窗口字节回归通过，尚待原存档复验。见[容器管理](docs/container-management.md#原版-1211-药水窗口兼容性)。
 
 接收入库时Bot用普通聊天邀请玩家丢物，同一玩家说“结束”“丢完了”“好了”等可提前结束等待并开始入库；“停止”取消整个任务。不回复仍会在最长等待时间后继续。修改后重启Node和Python，详细规则见[容器管理](docs/container-management.md)。
 
@@ -20,7 +20,7 @@ Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持�
 
 面向中期汇报的功能与阶段总结见 [MineMate 中期汇报说明文档](docs/midterm-report.md)。
 
-新的 Planner + Executor + finish/兜底执行架构见 [任务执行架构](docs/task-runtime.md)。 未解决问题与后续优先级见 [TODO](docs/todo.md)。运行中的自然语言插话通过 `POST /api/agent/steer` 进入当前 turn 的下一步边界，由模型根据插话语义决定停止、换目标或继续。
+新的 Planner + Executor + finish/兜底执行架构见 [任务执行架构](docs/task-runtime.md)。 旧问题处理进度与剩余验收见 [TODO](docs/todo.md)。运行中的自然语言插话通过 `POST /api/agent/steer` 进入当前 turn 的下一步边界，由模型根据插话语义决定停止、换目标或继续。
 
 工具目录以 Node 运行时 `GET /api/tools` 为准，Python Skill 目录通过 `GET /api/agent/skills` 查询。
 
@@ -33,9 +33,9 @@ Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持�
 
 物品和方块名称不再由 Python 维护静态别名。涉及资源的自然语言请求会先调用 Node.js 的 `resolve_resource`，从当前 Mineflayer 运行时 registry（包括已加载的模组内容）返回候选；候选不唯一时先澄清，复杂任务由 Planner/Executor 运行时处理，支持优先路由已注册 Skill。
 
-Planning 前置接口已补齐：移动终态、配方/交互站位查询、后台显式工具序列、熔炼续接、整任务租约和执行回执。新增接口、请求示例和游戏验收见 [Task 007 前置衔接说明](docs/tasks/task007-preparation.md)。当前尚未接入 LLM 自动计划生成或重新规划；原自然语言消息接口保持 Task 006 行为。
+Planning 前置接口已补齐：移动终态、配方/交互站位查询、后台显式工具序列、熔炼续接、整任务租约和执行回执。新增接口、请求示例和游戏验收见 [Task 007 前置衔接说明](docs/tasks/task007-preparation.md)。自然语言入口已接入 Planner、动态技能和重规划。详见[可靠性修复与验收](docs/reliability.md)。
 
-Task 006.5 已实现阶段 A 基础设施，以及 `explore_and_find`、`gather_resource`、`craft_item`、`smelt_item` 四个 Skill：分别负责搜索与接近、采集与拾取、合成、熔炼。各技能使用真实游戏状态核验目标。测试脚本可直接调用 Skill、显示进度和完整工具账本，操作示例见 [Skill 实施与测试说明](docs/tasks/task0065-skills.md)。在 `TOOL_CALLING_ENABLED=true` 且 `AGENT_EXECUTION_MODE=planned` 时，Runtime 现在通过动态 `execute_skill` 控制工具把自然语言目标路由到已注册 Skill；Skill 返回真实核验证据后，模型再决定是否结束。仍需真实 Minecraft 验收，且模型必须能正确提取 Skill 参数。
+[技能目录](agent/skills/catalog.py)已注册 9 个 Skill，覆盖搜索、采集、合成、熔炉投料、矿脉、砍树、容器登记、出库和入库。各技能使用真实游戏状态核验目标。测试脚本可直接调用 Skill、显示进度和完整工具账本，操作示例见 [Skill 实施与测试说明](docs/tasks/task0065-skills.md)。在 `TOOL_CALLING_ENABLED=true` 且 `AGENT_EXECUTION_MODE=planned` 时，Runtime 现在通过动态 `execute_skill` 控制工具把自然语言目标路由到已注册 Skill；Skill 返回真实核验证据后，模型再决定是否结束。仍需真实 Minecraft 验收，且模型必须能正确提取 Skill 参数。
 
 业务 Skill 按“一技能一目录”组织。首个技能的 [SKILL.md](agent/skills/explore_and_find/SKILL.md) 提供用途、输入与测试命令，[SOP.md](agent/skills/explore_and_find/SOP.md) 记录工具顺序和验收；同目录 `metadata.py` 是运行时元数据及参数的唯一代码来源，`skill.py` 实现执行。当前暂不添加辅助资源，说明文件尚未接入 LLM。
 
@@ -68,7 +68,7 @@ Task 006.5 已实现阶段 A 基础设施，以及 `explore_and_find`、`gather_
 启动前需要：
 
 1. 已安装 Node.js，并在 `minecraft-bot` 中执行过 `npm.cmd install`。
-2. 已创建 `agent/.venv`，并在其中安装 `agent/requirements.txt`；Python 安装需包含 Tkinter（Windows 官方安装包通常自带）。
+2. 已创建 `agent/.venv` 或项目根目录 `.venv`，并在其中安装 `agent/requirements.txt`；Python 安装需包含 Tkinter（Windows 官方安装包通常自带）。
 3. 在 Minecraft 中开放 LAN，将**本次端口**填入 `minecraft-bot/.env` 的 `MC_PORT`。
 4. 先停止原来终端中手动运行的 Node/Python。启动器不接管已有进程，也不会按进程名或端口终止其它程序；同时打开多个启动器仍可能造成端口冲突。
 

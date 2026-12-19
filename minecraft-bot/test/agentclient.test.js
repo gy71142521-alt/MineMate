@@ -165,6 +165,19 @@ test('运行中插话走 steer，不中止原请求；无活动 turn 时拒绝',
   assert.deepEqual(await client.steer('Steve', '再停一下'), { accepted: false });
 });
 
+test('消息与插话传入任务代次，保留已接收回执', async () => {
+  const bodies = [], ack = { accepted: true, id: 'a'.repeat(32), status: 'accepted', persisted: true };
+  const client = createAgentClient({}, { logger, fetchImpl: async (url, options) => {
+    bodies.push(JSON.parse(options.body));
+    return url.endsWith('/steer') ? response(ack) : response();
+  } });
+  const pending = client.message('Steve', '做石镐', { generation: 0 });
+  assert.deepEqual(await client.steer('Steve', '等等', { generation: 0 }), ack);
+  await pending;
+  assert.deepEqual(bodies.map(b => b.generation), [0, 0]);
+  client.dispose();
+});
+
 test('结束接收可以探测脚本启动的后台 Skill，不受普通消息冷却影响', async () => {
   const calls = [];
   const client = createAgentClient({}, { logger, fetchImpl: async (url, options) => {

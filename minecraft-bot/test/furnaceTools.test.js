@@ -300,3 +300,21 @@ test('实际 Mineflayer 熔炉插件：putInput/putFuel/takeOutput 使用官方�
   assert.equal(result.data.status, 'completed'); assert.equal(result.data.taken, 64);
   assert.equal(f.bot._client.listenerCount('craft_progress_bar'), 0);
 });
+
+test('明确等候产品时只取一次整栈，等待取消不取，等待参数有界', async t => {
+  const f = setup(t);
+  f.set(0, 'raw_iron', 1);
+  const args = { item_name: 'iron_ingot', count: 1, wait_seconds: 1 };
+  const pending = f.run('furnace_take_output', args);
+  setTimeout(() => { f.set(0, 'raw_iron', 0); f.set(2, 'iron_ingot', 1); }, 60);
+  const result = await pending;
+  assert.equal(result.data?.inventoryDelta, 1);
+  f.set(0, 'raw_iron', 1);
+  const cancelled = f.run('furnace_take_output', args);
+  await new Promise(resolve => setImmediate(resolve));
+  f.tools.cancel('Steve');
+  assert.equal((await cancelled).error.code, 'CANCELLED');
+  assert.equal((await f.run('furnace_take_output', { ...args, wait_seconds: 16 })).error.code, 'INVALID_ARGUMENT');
+  assert.deepEqual(f.transfers, [['output', 1]]);
+  assert.equal(f.opens(), f.closes());
+});

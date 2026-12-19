@@ -9,6 +9,12 @@ function dropId(value) {
   return Number.isInteger(drop) ? drop : Number.isInteger(drop?.id) ? drop.id : null;
 }
 
+function possibleDrops(bot, block) {
+  const drops = bot.registry?.blocksByName?.[block.name]?.drops;
+  if (!Array.isArray(drops)) return [];
+  return [...new Set(drops.map(drop => bot.registry.items?.[dropId(drop)]?.name).filter(Boolean))].slice(0, 16);
+}
+
 module.exports = function registerMiningSources(registry) {
   registry.register({ name: 'inspect_mining_sources',
     description: '只读从当前运行时方块 drops 数据查询物品的可能采集来源。不会扫描或挖掘世界；不保证附魔/数据包实际掉落，必须以最终背包验证。可指定 block_name 检查来源。',
@@ -38,3 +44,4 @@ module.exports = function registerMiningSources(registry) {
     }
   });
 };
+module.exports.possibleDrops = possibleDrops;

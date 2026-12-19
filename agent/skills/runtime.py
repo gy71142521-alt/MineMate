@@ -59,7 +59,7 @@ class SkillManager:
         event.set()
         return True
 
-    async def submit(self, request: SkillRequest) -> dict:
+    async def submit(self, request: SkillRequest, *, expected_context: dict | None = None) -> dict:
         skill = self.registry.get(request.skill)
         parameters = self.registry.validate(request.skill, request.arguments)
 
@@ -86,7 +86,8 @@ class SkillManager:
                                     **verification.model_dump(),
                                     "verified": all(check.passed for check in verification.checks)})
 
-        record = await self.executor.submit_program(request, prepare, program)
+        record = await self.executor.submit_program(request, prepare, program, expected_context=expected_context)
+        self._names = {key: name for key, name in self._names.items() if key in self.executor.records}
         self._names[record["task_id"]] = request.skill
         return self.view(record["task_id"], request.player)
 

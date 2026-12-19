@@ -3,6 +3,7 @@ const { readPlayerState, validPosition } = require('./playerState');
 const { readInventory, countItem } = require('./inventory');
 const { readNearbyEntities } = require('./nearbyEntities');
 const { readNearbyBlocks } = require('./nearbyBlocks');
+const { vector } = require('../common');
 
 function createPerception(bot, { movement, config = {}, logger = console } = {}) {
   const options = { ...DEFAULT_PERCEPTION, ...config };
@@ -91,6 +92,17 @@ function createPerception(bot, { movement, config = {}, logger = console } = {})
     const inventory = getInventory();
     const nearbyEntities = getNearbyEntities();
     const nearbyBlocks = getNearbyBlocks();
+    // 与 Agent 的前 12 项投影一致。位置列表可以缓存，视线须按本帧重读。
+    if (typeof bot.canSeeBlock === 'function' && typeof bot.canDigBlock === 'function') {
+      for (const candidate of nearbyBlocks.items.slice(0, 12)) {
+        const visibility = safeRead('方块可见性', null, () => {
+          const block = bot.blockAt(vector(candidate.position));
+          if (!block || block.name !== candidate.name) return null;
+          return { visible: bot.canSeeBlock(block), diggable: bot.canDigBlock(block) };
+        });
+        if (visibility) Object.assign(candidate, visibility);
+      }
+    }
     return {
       timestamp: Date.now(),
       availability: {

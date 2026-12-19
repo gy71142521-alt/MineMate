@@ -1,5 +1,7 @@
 const { object, position, number, describe } = require('../schema');
 const { ensure, vector, distance, plainPosition, state } = require('../common');
+const { goals: { GoalBlock } } = require('mineflayer-pathfinder');
+const { createSafeMovements } = require('./index');
 
 const hazard = /lava|water|fire|cactus|magma|campfire|berry_bush|powder_snow|portal/;
 const air = (block) => block && ['air', 'cave_air', 'void_air'].includes(block.name);
@@ -10,7 +12,7 @@ module.exports = function registerStanding(registry) {
     parameters: object({
       position: describe(position, '要接近/交互的目标方块整数坐标 {x,y,z}。'),
       radius: describe(number(1, 4, true), '目标周围候选站位搜索半径（1-4 格，默认 3）。'),
-      max_results: describe(number(1, 16, true), '最多返回候选站位数（1-16，默认 16）；候选不保证路径可达。'),
+      max_results: describe(number(1, 16, true), '最多返回候选站位数（1-16，默认 8）；候选不保证路径可达。'),
     }, ['position']),
     execute(ctx, a) {
       const { bot } = ctx;
@@ -52,7 +54,28 @@ module.exports = function registerStanding(registry) {
         candidates.push({ position: plainPosition(standing), distance: distance(bot.entity.position, standing), interactionDistance: reach });
       }
       candidates.sort((x, y) => x.distance - y.distance);
-      return state('completed', { candidates: candidates.slice(0, maximum), truncated: candidates.length > maximum,
+      // 独立 Movements + getPathFromTo 不改正在进行的导航或共享 A* 上下文。
+      // 每个候选只观察一次搜索切片，超时/部分路径保留 unknown。
+      const search = bot.pathfinder?.getPathFromTo;
+      let probed = 0;
+      if (candidates.length && typeof search === 'function' && bot.pathfinder.movements) {
+        const movements = createSafeMovements(bot);
+        for (const candidate of candidates.slice(0, 6)) {
+          ctx.check();
+          const p = candidate.position;
+          const goal = new GoalBlock(p.x, p.y, p.z);
+          const { result } = search.call(bot.pathfinder, movements, bot.entity.position, goal,
+            { timeout: 5, tickTimeout: 4, searchRadius: 32, optimizePath: false }).next().value;
+          candidate.pathStatus = result.status === 'success' ? 'route_found' : result.status === 'noPath' ? 'no_path' : 'unknown';
+          probed++;
+        }
+        const rank = c => c.pathStatus === 'route_found' ? 0 : c.pathStatus === 'no_path' ? 2 : 1;
+        candidates.sort((a, b) => rank(a) - rank(b));
+      }
+      const usable = candidates.filter(c => c.pathStatus !== 'no_path');
+      return state('completed', { candidates: usable.slice(0, maximum), truncated: usable.length > maximum,
+        probed, rejectedPaths: candidates.length - usable.length,
+        reason: usable.length ? null : candidates.length ? 'NO_LOCAL_PATH' : 'NO_SAFE_STAND',
         scanned, pathVerified: false, dimension: bot.game.dimension ?? null, timestamp: Date.now() });
     }
   });

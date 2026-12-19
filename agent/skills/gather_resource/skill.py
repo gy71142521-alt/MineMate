@@ -38,6 +38,7 @@ class _Gather:
         self.runtime, self.p = runtime, parameters
         self.serial = 0
         self.attempted: set[tuple] = set()
+        self.unreachable: set[tuple] = set()
         self.data = {"stage": "resolving", "query": parameters.resource, "item_name": None,
                      "count_mode": "total", "requested_total": parameters.count, "initial_count": None,
                      "current_count": None, "collected": 0, "remaining": parameters.count,
@@ -97,9 +98,12 @@ class _Gather:
                 key = tuple(point[a] for a in ("x", "y", "z"))
                 if entry.get("name") != source or key in self.attempted:
                     continue
+                exposed = entry.get("visible") is True and entry.get("diggable") is True
+                if not exposed and any(math.dist(key, old) <= 2 for old in self.unreachable):
+                    continue
                 if distance(self.data["search_center"], point) <= self.p.search_radius and distance(own, point) <= self.p.search_radius:
-                    candidates.append({"name": source, "position": point})
-        candidates.sort(key=lambda item: distance(own, item["position"]))
+                    candidates.append({"name": source, "position": point, "exposed": exposed})
+        candidates.sort(key=lambda item: (not item["exposed"], distance(own, item["position"])))
         self.progress("searching")
         return candidates
 
@@ -131,17 +135,28 @@ class _Gather:
             if error.uncertain or error.code not in {"OUT_OF_RANGE", "CHUNK_UNAVAILABLE"}:
                 raise
             return None
-        points = [position(item["position"]) for item in result.get("candidates", [])]
-        points.sort(key=lambda p: (distance(p, target), distance(p, own)))
-        for point in points[:3]:
+        candidates = [item for item in result.get("candidates", []) if item.get("pathStatus") != "no_path"]
+        if not candidates:
+            self.unreachable.add(tuple(target[a] for a in "xyz"))
+            return None
+        candidates.sort(key=lambda item: (item.get("pathStatus") != "route_found",
+                                          distance(position(item["position"]), target),
+                                          distance(position(item["position"]), own)))
+        failed_routes = 0
+        for candidate in candidates[:3]:
+            point = position(candidate["position"])
             goal = {a: math.floor(point[a]) for a in ("x", "y", "z")}
             if distance(goal, self.data["search_center"]) > self.p.search_radius:
                 continue
             try:
-                await self.call("goto_position", {**goal, "wait_seconds": 0})
+                await self.call("goto_position", {**goal, "wait_seconds": 0, "arrival_range": 0})
             except ExecutionError as error:
-                if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED"}:
+                if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED", "TARGET_OCCUPIED"}:
                     raise
+                failed_routes += 1
+                if failed_routes >= 2:
+                    self.unreachable.add(tuple(target[a] for a in "xyz"))
+                    return None
                 continue
             # GoalNear 到达不保证可以挖；重新检查实际方块、视线和脚下支撑。
             if await self.is_support(target):
@@ -180,12 +195,7 @@ class _Gather:
             except ExecutionError as error:
                 if error.uncertain or error.code != "ITEM_ENTITY_MISSING":
                     raise
-                if entity_id is not None:
-                    try:
-                        await self.call("collect_item", {"item_name": self.data["item_name"], "radius": 8, "entity_id": entity_id})
-                    except ExecutionError as retry_error:
-                        if retry_error.uncertain or retry_error.code not in {"ITEM_ENTITY_MISSING", "OUT_OF_RANGE"}:
-                            raise
+                # 实体消失可能来自自动拾取，下一轮先读库存，不能盲重发旧 ID。
                 if attempt < 4:
                     await asyncio.sleep(0.25)
                 continue
@@ -258,7 +268,7 @@ class _Gather:
                 self.progress("target_skipped")
                 continue
             reached = await self.approach(point, name)
-            if not reached and await self.clear_path(point, "target"):
+            if not reached and tuple(point[a] for a in "xyz") not in self.unreachable and await self.clear_path(point, "target"):
                 reached = await self.approach(point, name)
             if not reached or await self.is_support(point):
                 entry.update(status="skipped", error="TARGET_UNREACHABLE_OR_CHANGED")
@@ -276,6 +286,10 @@ class _Gather:
                 if error.uncertain or error.code not in {"UNSAFE_TARGET", "NO_LINE_OF_SIGHT", "OUT_OF_RANGE", "BLOCK_CHANGED", "NOT_DIGGABLE", "CHUNK_UNAVAILABLE", "PROTECTED_BLOCK"}:
                     raise
                 if error.code == "NO_LINE_OF_SIGHT" and await self.clear_path(point, "target_line_of_sight"):
+                    if not await self.approach(point, name) or await self.is_support(point):
+                        entry.update(status="skipped", error="TARGET_UNREACHABLE_OR_CHANGED")
+                        self.progress("target_skipped")
+                        continue
                     try:
                         result = await self.call("mine_block", {"block_name": name, "position": point,
                             **({"tool_name": self.data["tool_name"]} if self.data["tool_name"] else {})})

@@ -1,0 +1,233 @@
+"""Per-turn guards derived only from observations, never a second game controller."""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+
+from ..execution.manager import ExecutionError, inventory_counts
+from ..execution.models import InventoryCheck
+from .models import Goal, PlanDecision
+
+Point = tuple[int, int, int]
+
+
+def point(args: dict) -> Point | None:
+    if not isinstance(args, dict):
+        return None
+    pos = args.get("position", args)
+    if isinstance(pos, dict) and all(type(pos.get(k)) in (int, float) and math.isfinite(pos[k]) for k in "xyz"):
+        return (math.floor(pos["x"]), math.floor(pos["y"]), math.floor(pos["z"]))
+    return None
+
+
+@dataclass
+class Access:
+    blocked: set[Point] = field(default_factory=set)
+    misses: dict[Point, int] = field(default_factory=dict)
+    navigation: list[Point] = field(default_factory=list)
+    drops: set[int] = field(default_factory=set)
+    hidden: set[Point] = field(default_factory=set)
+    inspected: dict[Point, str] = field(default_factory=dict)
+    failed_items: set[str] = field(default_factory=set)
+    abandoned_skills: set[str] = field(default_factory=set)
+
+    def reject(self, name: str, args: dict) -> str | None:
+        if self.blocked and name in {"jump_place", "terrain_step"}:
+            return "已经遇到不可达区域，不能改用逐格开路或跳搭修路。"
+        if name == "collect_item" and (args.get("entity_id") in self.drops or
+                ("entity_id" not in args and args.get("item_name") in self.failed_items)):
+            return "该掉落物此前未能安全拾取，请检查背包或选择其它可达实体。"
+        target = point(args)
+        if not target:
+            return None
+        if name == "mine_block" and target in self.hidden:
+            return "目标被遮挡。先找安全站位并复查视线，或换暴露目标。"
+        if name in {"mine_block", "goto_position", "clear_path", "place_block", "jump_place",
+                    "terrain_step", "find_interaction_positions"}:
+            radius = 3 if name in {"goto_position", "place_block", "clear_path", "find_interaction_positions"} else 0
+            if any(math.dist(target, p) <= radius for p in self.blocked):
+                return "本轮已排除这个目标或局部站位。换暴露目标或结束，不要在原地挖填。"
+        return None
+
+    def observe_skill(self, fingerprint: str, result: dict) -> None:
+        """Keep the same reachability boundary when switching between tools and skills."""
+        data = result.get("data") or {}
+        blocked = len(self.blocked)
+        for entry in data.get("steps") or []:
+            if entry.get("result") and entry.get("arguments") is not None:
+                self.observe(entry["tool"], entry["arguments"], entry["result"])
+        self.inspected.clear()
+        code = (result.get("error") or {}).get("code")
+        if not result.get("success") and (len(self.blocked) > blocked or
+                code in {"ITEM_UNREACHABLE", "ITEM_STILL_ON_GROUND"}):
+            self.abandoned_skills.add(fingerprint)
+
+    def observe(self, name: str, args: dict, result: dict) -> None:
+        error, data = result.get("error") or {}, result.get("data") or {}
+        code = error.get("code")
+        target = point(args)
+        if name == "collect_item" and (code in {"ITEM_UNREACHABLE", "ITEM_STILL_ON_GROUND"}
+                                       or data.get("status") == "uncertain"):
+            entity = (error.get("details") or {}).get("entityId", data.get("entityId", args.get("entity_id")))
+            if type(entity) is int:
+                self.drops.add(entity)
+            self.failed_items.add(args.get("item_name", ""))
+        if name == "get_movement_task":
+            target = point((data.get("movement") or {}).get("target") or {})
+        if not target:
+            return
+        if name == "find_interaction_positions" and data.get("candidates") == []:
+            self.blocked.add(target)
+        if name == "inspect_block" and result.get("success"):
+            self.inspected.pop(target, None)
+            if data.get("visible") is False or data.get("diggable") is False:
+                self.hidden.add(target)
+            elif data.get("visible") is True and data.get("diggable") is True:
+                self.hidden.discard(target)
+                self.inspected[target] = data.get("name", "")
+        if code == "NO_LINE_OF_SIGHT":
+            self.misses[target] = self.misses.get(target, 0) + 1
+            if self.misses[target] >= 2:
+                self.blocked.add(target)
+        if name in ("goto_position", "get_movement_task") and (
+                code in {"NAVIGATION_FAILED", "TARGET_OCCUPIED", "MOVEMENT_REJECTED"}
+                or data.get("status") == "failed"):
+            self.navigation.append(target)
+            if sum(math.dist(p, target) <= 3 for p in self.navigation) >= 2:
+                self.blocked.update(p for p in self.navigation if math.dist(p, target) <= 3)
+
+
+def inventory_matches(checks: list[InventoryCheck], initial: dict, final: dict) -> bool:
+    for snapshot in (initial, final):
+        if (not isinstance(snapshot, dict) or not isinstance(snapshot.get("inventory"), list)
+                or not isinstance(snapshot.get("availability"), dict)
+                or (snapshot.get("truncated") or {}).get("inventory")):
+            raise ExecutionError("INVENTORY_UNAVAILABLE")
+    before, after = inventory_counts(initial), inventory_counts(final)
+    return all(after.get(c.item, 0) - (before.get(c.item, 0) if c.mode == "increase" else 0)
+               >= c.count for c in checks)
+
+
+def record_step(plan: PlanDecision, result: dict) -> None:
+    """Only advance a matching checkpoint on verified Skill evidence."""
+    data = result.get("data") or {}
+    verification = data.get("verification") or {}
+    if not result.get("success") or data.get("status") != "completed" or verification.get("verified") is not True:
+        return
+    item = (data.get("data") or {}).get("item_name")
+    for step in plan.steps:
+        if not step.skill or step.skill != data.get("skill") or step.status == "done":
+            continue
+        if step.verify_inventory:
+            if item and item != step.verify_inventory.item:
+                continue
+            try:
+                if not inventory_matches([step.verify_inventory], verification.get("before"), verification.get("after")):
+                    continue
+            except ExecutionError:
+                continue
+        elif item and plan.outcome.required_skill == step.skill and plan.outcome.verify_inventory:
+            if all(check.item != item for check in plan.outcome.verify_inventory):
+                continue
+        step.status = "done"
+        break
+
+
+# 兼容旧 Planner 或不可用时的保守兜底。这里只判断是否需要动作凭证，
+# 不解析物品、数量或改写调用参数。
+_ACTION = re.compile(r"合成|制作|做[一0-9个把]|去做|造[一0-9个把]|采集|收集|砍|挖|入库|出库|拿取|取出|丢给|丢出|丢弃|放置|拾取|捡起|熔炼|烧炼|前往|跟随|跳一|攻击|"
+                     r"\b(craft|mine|gather|smelt|collect|make|drop|withdraw|deposit|place|attack|jump|follow)\b", re.I)
+
+
+@dataclass
+class Evidence:
+    initial: dict = field(default_factory=dict)
+    goal: Goal = field(default_factory=Goal)
+    actions: set[str] = field(default_factory=set)
+    verified_skills: set[str] = field(default_factory=set)
+    last_failure: bool = False
+    idle: int = 0
+    observed: bool = False
+    loading: bool = False
+    removal_only: bool = False
+    inferred: InventoryCheck | None = None
+
+    def needs_action(self, message: str) -> bool:
+        return (self.goal.kind in {"action", "inventory"} or self.goal.kind != "query" and self.goal.required_skill is not None
+                or self.goal.kind == "auto" and bool(_ACTION.search(message)) and
+                not re.search(r"怎么|如何|教程|方法|配方|how (to|do)", message, re.I))
+
+    def observe(self, name: str, result: dict, mutates: bool) -> None:
+        data = result.get("data") or {}
+        complete = result.get("success") is True and data.get("status", "completed") == "completed"
+        self.idle += 1
+        if name == "execute_skill":
+            complete = complete and (data.get("verification") or {}).get("verified") is True
+            if complete:
+                skill = data.get("skill")
+                self.verified_skills.add(skill)
+                name = skill
+                self.loading |= skill == "smelt_item"
+                details = data.get("data") or {}
+                mutates = skill != "explore_and_find" or bool(details.get("approached"))
+                if skill in {"craft_item", "gather_resource"} and self.goal.kind == "auto" and not self.goal.verify_inventory:
+                    count = details.get("requested_increase" if skill == "craft_item" else "requested_total")
+                    if details.get("item_name") and type(count) is int:
+                        try:
+                            self.inferred = InventoryCheck(item=details["item_name"], count=count,
+                                mode="increase" if skill == "craft_item" else "at_least")
+                        except ValueError:
+                            self.inferred = None
+        if not complete:
+            self.last_failure = True
+            return
+        self.observed = True
+        if name == "mine_block":
+            self.removal_only = data.get("pickupVerified") is False
+        elif name in {"collect_item", "gather_resource", "mine_vein", "chop_tree"}:
+            self.removal_only = False
+        if self.goal.kind == "query":
+            self.idle = 0
+            self.last_failure = False
+        if name in {"open_container", "open_furnace", "open_workbench"}:
+            return
+        if mutates or name == "get_movement_task":
+            self.actions.add(name)
+            if name in {"place_block", "drop_item", "deposit_items"}:
+                self.inferred = None  # A planned handoff can consume previously crafted items.
+            if not self.goal.verify_inventory or name not in {"set_sprint", "set_sneak", "goto_position",
+                    "get_movement_task", "stop_movement", "jump", "follow_player", "explore_and_find"}:
+                self.idle = 0
+            self.last_failure = False
+
+    def check(self, message: str, final: dict) -> str | None:
+        if self.last_failure:
+            return "上一次操作没有确认成功。"
+        if self.goal.required_skill and self.goal.required_skill not in self.verified_skills:
+            return "目标技能没有通过核验。"
+        if self.goal.kind == "query" and not self.observed and not self.initial:
+            return "没有可用的现场信息。"
+        if self.needs_action(message) and not self.actions and not self.goal.verify_inventory:
+            return "没有已确认的操作结果。"
+        if self.needs_action(message) and re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", message, re.I):
+            if not self.actions.intersection({"collect_item", "gather_resource", "chop_tree", "mine_vein", "withdraw_items", "furnace_take_output"}) and not self.goal.verify_inventory:
+                return "没有确认材料入包。"
+        if self.needs_action(message) and re.search(r"合成|制作|做[一0-9个把]|\b(craft|make)\b", message, re.I):
+            if "craft_item" not in self.actions:
+                return "没有确认合成结果。"
+        if not isinstance(final, dict) or not isinstance(self.initial, dict):
+            return "无法读取现场状态。"
+        dimension = (final.get("player") or {}).get("dimension")
+        if self.goal.dimension and dimension != self.goal.dimension:
+            return "目标维度尚未确认。"
+        checks = self.goal.verify_inventory or ([self.inferred] if self.inferred else [])
+        if checks:
+            if not dimension or (not self.goal.dimension and dimension != (self.initial.get("player") or {}).get("dimension")):
+                return "无法确认前后维度。"
+            try:
+                if not inventory_matches(checks, self.initial, final):
+                    return "背包数量或新增量还没有达到要求。"
+            except ExecutionError:
+                return "无法核实背包数量。"
+        return None
