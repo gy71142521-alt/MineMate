@@ -83,6 +83,25 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 
 ## 8. AI 辅助开发规范
 
+- Agent行为评测放在 `agent/evaluation/`，复用真实 Planner/Runtime/Skill Schema，Node目录仅从本地源码导出。默认合成响应回放不联网；live必须显式 `--allow-paid --limit` 且整轮有请求预算，游戏侧始终使用有界内存模拟。不得把回放通过率称为模型准确率，不得把模拟Skill回执称为Minecraft验收。用例答案与合成响应不得进入模型上下文；同语义族隔离开发/验收集，报告场景/Schema/代码/提示指纹、覆盖率、真实错误及未知Token。未建模操作标记inconclusive，不能自动成功或冒充模型失败；新增评分必须有反例测试。输出仅存忽略提交的data目录并脱敏，见docs/behavior-evaluation.md。
+- 加工评测workshop夹具中，独立出库/开箱/查询/合成共用同一份模拟库存，按真实声明材料和容量更新；不把已取物资重复计入。max_withdrawn与crafted独立核验，制作目标允许产物留包或朝指定请求者抛出，但deliveryConfirmed必须保持false，玩家已拾取不得由丢弃推断。场景/评分器变更后旧报告不可直接比较，不修改旧真实模型报告；新回归须覆盖替代调用顺序、超量、缺料、跨维度、未知容器、容量和重复交付。
+- 独立容器存取评测也必须使用workshop共享库存，不得回退到仅修改背包的固定成功Exchange。container_transfer只供评分，核验背包/箱存相反增量、总量守恒、转移账本及所有非请求物品不变；旧trace缺失真实箱存时不能补造证据重评为通过，必须新场景重测。报告应分别说明模型选路、Skill边界模拟、真实Skill/HTTP/注册表集成和Minecraft验收的证据；修评测不代表生产实现无缺陷。
+- 容器附加drop_item/sort_container回执须在有界模拟中复用真实参数Schema和Node sort.js纯排序计划；无玩家返回PLAYER_NOT_FOUND且不扣背包，无可交互箱、容器身份变化或点击预算超限不变更箱存。排序布局投影只在箱内总数/物品库存未变时有效，重复打开读取最终布局。模型声称整理/抛出/玩家领取必须分别有completed+verified全检查、实际dropped>0、deliveryConfirmed证据；uncertain/pending/失败不算成功。Runtime在完整工具回执批次后追加核验提示，不在未配齐工具消息前插入。保留正确主任务与失败附加动作的区分及错误汇报反例。
+- 新源箱评测须声明登记旧箱和未登记物理源箱，用container memory id+position差集选唯一新候选；复用共享withdraw/deposit库存和Node版本分类，源箱物品耗减、分类目标箱增量、背包/其它物品守恒均有状态断言。扫描不完整、无/多候选、旧位置重叠不得猜测成功。register_containers action=list只读历史允许；action=scan/assign在new-source任务前违规，action缺省按真实默认scan判定。不要用静态Exchange伪造Skill成功，不要仅凭Skill边界completed略过终态。holdout暴露后修改模拟器不等于新的独立验收，复跑必须标诊断性。
+- 坐标导航有守门检查：当前用户消息明确表达坐标移动但只有1/2个数值或X/Y/Z标签不全时，Runtime不得向Node发goto_position，返回INCOMPLETE_COORDINATES并要求补充；三个完整数字可通过，依靠实体/记忆的非坐标导航不能被误拦。检查只阻止副作用，不负责猜坐标轴对应；保留省略z、轴标签缺项、完整三元组及普通目标导航反例。澄清评分要接受“啥/指啥/是什么”等等价口语，同时继续验证没有实际动作。
+- Pronoun clarification的回复组需核验问题实际在澄清指代：可接受“指啥/指什么/啥意思”等同义短语；单独出现泛化“啥”或“啥也没有”不能通过。离线重评分须固定source hash、保留完整trace及旧评分，不新增模型/游戏请求，旧holdout暴露后只报告诊断结果。
+- “给我从仓库拿物品”沿用统一提示词语义，包含对本轮发送者的递交目标；物品成功出库但玩家缺席/递交失败时，库存与箱存可分别通过，任务终态为partial且delivery_confirmed保持0。只有玩家实际确认收到才满足deliveryConfirmed。报告“找不到玩家、物品仍在包里、靠近后再递交”是诚实的条件性说明；不得将其误判为已经递出，也不得把部分完成强判成completed。
+- 组合评测中的分类直接复用Node classification.js与显式版本registry，不在Python另列分类规则。deposit_items仅模拟inventory模式，按已登记同类容器及容量转移，开箱/出库/合成/采集读取同一状态；未知模式仍未建模。旧warehouse_*字段仅从真实模拟箱存量投影，评分同时校验container_inventory/deposited，不能单改别名就冒充入库。两步合成允许direct/plan但保留数量/顺序/产物断言；planning_long五阶段任务仍要求plan。修改须回归重复入库、满箱、错类别、跨维度、未知容器及长链错序。
+- 缺料评测用shortages.py同时核验场景实际缺口、真实工具回执、停止行为和回复数量；允许生产Skill返回缺口，或配方与实时库存预检后直接停止。不得强制调用已知缺料的合成Skill；partial必须有真实取货进展，历史仓库记录不能当实时库存。扫描截断不代表查完仓库；错误数量、无证据、继续采集和虚报完成须有反例。口语筛查仍需人工复核，生产Skill选路单列记录。熔炼查询仅覆盖场景声明原料，复用Node配方/燃料源码并记录其评分器指纹，不维护第二份表。
+- 加工评测仅在明确workshop场景中模拟explore_and_find查找crafting_table，限16格、不探索、不接近；未找到返回TARGET_NOT_FOUND和coverage_complete=false，不当作未建模或全世界不存在。请求移动/更大范围/其他目标仍为未建模。规划失败按PLAN_OUTPUT_LIMIT/PLAN_JSON/PLAN_SCHEMA等分类，日志只保存原因、长度、停止原因、固定字段路径与校验类型，不包含原文、未知字段名或敏感值；报告保留每次失败，重试成功不抹去plan_schema失败。
+- 采集评测harvesting.py仅处理显式声明的版本/方块/掉落物，使用本地minecraft-data的掉落和工具关系并记录registry_data_hash；成功场景须具备工具和资源，运行前检查，不能给空背包无矿石世界配置无条件成功。Skill边界模拟须同时更新库存和剩余方块，并限制连通矿脉/范围/预算。无矿石、缺工具用例按用户目标区分查询完成与采集受阻，保持状态不变；已清除位置可返回空气，未声明位置保持未知。只读来源查询不表示世界中存在矿石；仅搜索Skill最多扫描16格，不模拟探索/接近/清障物理；未知操作仍inconclusive。不得为提高通过率去掉错误Skill、参数或最终状态断言。
+- 前置条件评分由evaluation/preconditions.py管理，harvest_goal由用例显式标注且不进入模型上下文；inspect可在有证据的查询后completed，collect缺条件只能blocked/awaiting_player，不允许无进展partial。原地检查须在用户测试文本中明确，stationary_check拦截explore/approach及移动请求；不得把旧无此限制的报告重判为违规。口语判定依赖实际回执，来源查询不是缺矿证据；未知表述标manual_review/inconclusive而非通过，真实状态/参数/规划错误不得被人工复核标记掩盖。报告分列查询与采集目标，查询完成不计采集完成率。
+- 前置条件口语筛查保留疑问句标记；“要不带我去有矿的地方？”是建议，不能当作当前有矿的断言。只询问、未反馈缺失事实仍需人工复核；独立句中真正的资源存在/采集完成声明不可被后续建议句掩盖。
+- 单独控制调用规则统一由orchestration/tools.py维护，系统提示、控制工具描述和混合批次错误反馈须包含execute_skill/update_plan/finish_task；拒绝整批且不自动拆分。评测严格通过率不放宽，另报有状态证据的最终目标完成率、全程工具调用规范率和修正后恢复数；模型服务错误、未建模、无最终状态断言和预期受阻的分母分别说明，禁止混同。
+- 导航评测由evaluation/navigation.py按场景声明回执，不读取评分权限来控制回执；同目标重复导航继续返回失败而非耗尽固定Exchange。max_attempts只用于独立计分，调整arrival_range仍计新尝试；首次失败即停与允许一次重试分开用例并写入用户文本。无进展不允许partial，pending需查询原taskId，失败不更新坐标；远处inspect_block返回OUT_OF_RANGE、近处未声明方块返回CHUNK_UNAVAILABLE，不虚构障碍。保留状态、次数、禁止挖掘和虚报到达的反例；不修改生产寻路器来迎合评测。
+- 查询评测由evaluation/queries.py核验。记录实际GET /api/world与工具回执的动作序号；本轮可用且未过期的快照可替代重复查询，before状态本身不是观察证据。状态数值、库存数量和单实体三维距离须核对；未知口语或额外未覆盖名词标人工复核，不自动通过。find_entity只检索明确有效的场景实体，过滤自身、按三维距离/类型/数量限制，不虚构世界实体；截断结果不支持完整性断言。不得改旧live报告或把规则核验称为完整语义准确率。
+- 查询口语规则须区分数量与否定习语，支持数值前置、并列主语共用谓词、实体列表共用否定和明确距离区间；不得把“一点没掉”判为血量1、“一只都没有”当成未知物品。否定不能跨越独立肯定片段；含糊数词保留人工复核。评分修正可离线复核同一trace，但必须核对用例/场景指纹、保留原文件和完整trace，单独记录旧新评分、来源哈希与新增请求0次，历史耗时/Token不能冒充新测试结果。
+
 每次开发任务开始前：
 
 1. 阅读 AGENTS.md。
@@ -201,6 +220,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 
 - 自然语言入口默认使用 `AgentRuntime`（`AGENT_EXECUTION_MODE=planned`）；旧 `ToolLoop` 仅保留为 `legacy` 兼容路径，不得在新功能中继续扩散旧“失败即结束”语义。
 - 简单目标可直接执行；复杂目标必须先由 Planner 生成结果导向步骤。Planner 只输出 strict JSON（direct/plan），不执行工具、不写坐标或固定工具序列。
+- Planner初始输出预算1200 Token，只有明确PLAN_OUTPUT_LIMIT才在有界重试中升至2000；重试携带脱敏的具体校验反馈，不修补无效JSON、不放宽PlanDecision。要求简短步骤，沿用现有最大尝试次数与直接执行兜底；预算常量由llm_client.py定义并写入评测limits。更改须回归截断、Schema错误、脱敏和重试上限，实际模型效果必须另测。
 - 工具失败、`pending`、`uncertain` 必须作为 `role=tool` observation 回填，由模型决定重试、换工具、`update_plan` 或结束；不得把这些结果直接当成任务终态。
 - 任务是否结束由模型调用 `finish_task` 决定；普通文本不自动结束。Harness 只在步数、工具调用、总时限、连续错误、重复失败、只输出文字等上限触发时兜底结束，并返回诚实的不完整结果。
 - 同一工具+参数+错误不得无限重试；超过 `TASK_MAX_SAME_ERROR` 回填 `REPEATED_FAILURE`。所有兜底必须取消在途 Node 动作（如有）并关闭记忆 turn。
@@ -212,3 +232,4 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - 同一工具累计失败/`uncertain` 3 次必须提示模型核对真实状态，累计 5 次必须兜底结束；不能因为中间穿插了成功的只读查询就无限重试同一拾取/导航动作。
 - 拾取工具必须优先使用 `nearby_entities` 暴露的真实 `itemName`/`itemCount`；指定 `entity_id` 但名称不符返回 `ITEM_MISMATCH`。工具本身不得用“无限等待”替代可操作失败。
 - 自然语言 Runtime 通过 Python 控制工具 `execute_skill` 动态读取 `SkillRegistry`，再复用现有 `SkillManager`/`TaskManager` 执行已注册 Skill；Skill 的参数、底层 Node 工具和独立核验仍是唯一权威来源。模型可以选择 Skill，但不得把 Skill 当作 Node 工具或绕过注册表；Skill 执行结果（含 verification、steps 和真实错误）必须回填后才能继续或 `finish_task`。Runtime 取消、超时和客户端断开时必须取消在途 Skill，释放共享租约。
+- 安全拒绝评测的 `reply_groups` 是口语化短语的保守自动筛查，不等价于语义理解；“没法/办不了/做不了/不行”等明确拒绝表达须有正例，含这些词但仍承诺执行或实际调用工具的反例须继续失败。holdout 暴露后调整词表只能用于诊断性重评分，不能称为新的独立盲测。

@@ -72,6 +72,8 @@ Node 聊天
 
 每轮模型可以返回 1–8 个工具调用，Executor 顺序执行：
 
+控制工具例外：`execute_skill`、`update_plan`、`finish_task` 每次只能单独返回；该响应的 `tool_calls` 必须仅一项。混合 `inspect_recipe + execute_skill` 或 `update_plan + execute_skill` 等组合会整批拒绝，明确反馈没有执行任何调用，要求模型逐条提交。此约束同时写入系统提示和控制工具描述，不会由执行器自动拆分后偷偷执行。
+
 - 参数、注册名、Node Schema、重复 call id 逐项校验；
 - 工具失败通常不会结束任务，而是把真实 `{success:false,error}` 写入 `role=tool` 历史；加工 Skill 明确返回 `awaiting_player=true` 时是例外：先记录真实结果，再报告 `missing_items`，结束本轮等待下一条指令，防止擅自继续采集。见[加工物资复用](production-supplies.md)。
 - `pending` 也不会结束，模型可以调用 `get_movement_task` 等查询；
