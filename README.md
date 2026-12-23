@@ -2,6 +2,8 @@
 
 Minecraft Java Edition AI 玩伴。Node.js 负责游戏控制，Python Agent 负责模型与工具调用。详细配置、认证、接口和游戏验收见 [Minecraft Bot 文档](minecraft-bot/README.md)。
 
+加工现优先复用背包和登记仓库物资：合成缺额自动按真实开箱结果取料，工作台/熔炉先用附近现成的，再取背包或仓库中的安全放置。仍缺材料或工作方块时报告缺口并等待下一条指令，不自行砍树采矿。重启 Python 生效；规则、边界与游戏验收见[加工物资复用](docs/production-supplies.md)。
+
 容器整理工具`sort_container`可在指定箱子、陷阱箱或木桶内合并完全兼容的物品堆并按名称排序，空槽放最后；不借背包空间、不丢弃。出库和入库Skill在每次访问中发生实际存取后，离箱前最多整理一次；无转移则跳过。重启Node后在项目根目录运行`powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-container-sort.ps1 -Player ArmothRain -X 10 -Y 64 -Z 8`，将坐标替换为Bot可交互的容器位置。详细流程和游戏内验收见[容器指南](docs/container-management.md)。
 
 日志的级别、请求 ID、脱敏规则和常见错误码排查见 [日志与诊断说明](docs/logging.md)。

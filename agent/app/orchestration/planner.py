@@ -6,8 +6,10 @@ import json
 import logging
 from typing import Any
 
-from ..llm_client import LLMClient, LLMError
-from .models import PlanDecision
+from pydantic import ValidationError
+
+from ..llm_client import LLMClient, LLMError, PLAN_INITIAL_TOKENS, PLAN_MAX_TOKENS
+from .models import PlanDecision, plan_validation_errors
 from .prompts import PLANNER_PROMPT
 
 logger = logging.getLogger("minemate.orchestration.planner")
@@ -36,9 +38,11 @@ class Planner:
                 summary["skills"] = function.get("parameters", {}).get("properties", {}).get("skill", {}).get("enum", [])
             summaries.append(summary)
         system_prompt = PLANNER_PROMPT.replace("{tools}", json.dumps(summaries, ensure_ascii=False))
+        attempt_messages = list(messages)
+        token_budget = PLAN_INITIAL_TOKENS
         for attempt in range(self.max_attempts):
             try:
-                data = await self.llm.plan(messages, summaries, system_prompt=system_prompt)
+                data = await self.llm.plan(attempt_messages, summaries, system_prompt=system_prompt, max_tokens=token_budget)
                 decision = PlanDecision.model_validate(data)
                 available = {name for tool in summaries for name in tool.get("skills", [])}
                 routes = [decision.outcome.required_skill, *(step.skill for step in decision.steps)]
@@ -50,7 +54,20 @@ class Planner:
                             decision.mode, len(decision.steps), attempt + 1)
                 return decision
             except (LLMError, ValueError, TypeError, KeyError) as error:
-                logger.warning("[Planner] 规划输出无效 attempt=%d error=%s",
-                               attempt + 1, type(error).__name__)
+                if isinstance(error, ValidationError):
+                    feedback = {"reason": "PLAN_SCHEMA", "errors": plan_validation_errors(error)}
+                elif isinstance(error, LLMError) and error.code == "LLM_INVALID_PLAN" and error.diagnostics:
+                    feedback = error.diagnostics
+                else:
+                    feedback = {"reason": "PLAN_REQUEST_ERROR"}
+                logger.warning("[Planner] 规划输出无效 attempt=%d error=%s diagnostic=%s",
+                               attempt + 1, type(error).__name__, json.dumps(feedback, ensure_ascii=False))
+                if feedback["reason"] == "PLAN_OUTPUT_LIMIT":
+                    token_budget = PLAN_MAX_TOKENS
+                # 有界重试使用具体错误，不重复相同请求；不修补或执行无效计划。
+                attempt_messages = [*messages, {"role": "system", "content":
+                    "上一轮规划未通过校验，请重新生成完整且简短的JSON；不要解释，不要工具调用。"
+                    "仅使用规定的字段，direct不得有步骤，plan必须有goal和完整steps。诊断："
+                    + json.dumps(feedback, ensure_ascii=False)}]
         logger.warning("[Planner] 规划失败，回退直接执行。")
         return PlanDecision(mode="direct", reason="planner_fallback")

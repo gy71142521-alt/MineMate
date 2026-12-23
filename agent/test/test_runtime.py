@@ -71,6 +71,82 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.execute.await_count, 1)
         self.assertEqual(client.cancel.await_count, 0)
 
+    async def test_incomplete_explicit_coordinates_are_blocked_before_node_request(self):
+        runtime, _, client = self.runtime()
+        from app.orchestration.runtime import RuntimeState
+        for message in ("去坐标100 64", "前往X100、Y64", "走到100 64那里", "前往坐标"):
+            state = RuntimeState()
+            result = await runtime._execute_one(MessageRequest(player="Steve", message=message), state,
+                "goto_position", {"x": 100, "y": 64, "z": 64}, "same-fingerprint", 1)
+            self.assertEqual(result["error"]["code"], "INCOMPLETE_COORDINATES", message)
+            self.assertEqual(state.tool_calls, 1)
+        self.assertEqual(client.execute.await_count, 0)
+
+    async def test_bot_not_ready_blocks_all_later_mutating_node_tools(self):
+        runtime, _, client = self.runtime()
+        from app.orchestration.runtime import RuntimeState
+        state = RuntimeState(mutating_tools={"demo", "place_block"})
+        client.execute.return_value = {"success": False, "tool": "demo", "data": None,
+                                       "error": {"code": "BOT_NOT_READY", "message": "断线"}}
+        first = await runtime._execute_one(MessageRequest(player="Steve", message="放一个方块"), state,
+                                           "demo", {}, "first", 1)
+        await runtime._observe(state, first, "demo", "first")
+        second = await runtime._execute_one(MessageRequest(player="Steve", message="放一个方块"), state,
+                                            "place_block", {}, "second", 1)
+        self.assertEqual(second["error"]["code"], "BOT_NOT_READY")
+        self.assertEqual(client.execute.await_count, 1)
+
+    async def test_uncertain_skill_result_blocks_same_skill_retry_in_turn(self):
+        runtime, llm, client, skills = self.skill_runtime()
+        skills.submit.side_effect = None
+        skills.submit.return_value = {"execution_id": "uncertain-1", "skill": "craft_item", "status": "uncertain",
+            "success": False, "data": {}, "verification": {"verified": False},
+            "error": {"code": "UNCONFIRMED_RESULT", "message": "未确认"}, "steps": [], "calls": 1}
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("execute_skill", {"skill": "craft_item", "arguments": {"item_name": "iron_leggings", "count": 1}}, identity="skill1")]},
+            {"tool_calls": [tool_call("execute_skill", {"skill": "craft_item", "arguments": {"item_name": "iron_leggings", "count": 1, "table_position": {"x": 3, "y": 64, "z": 0}}}, identity="skill2")]},
+            {"tool_calls": [finish_call("合成未确认成功，我先停下检查，不重复执行。", status="blocked")]},
+        ]
+        result = await runtime.run(MessageRequest(player="Steve", message="做一条铁裤子"))
+        self.assertEqual(result["reply"], "合成未确认成功，我先停下检查，不重复执行。")
+        self.assertEqual(skills.submit.await_count, 1)
+        second_result = next(m for m in llm.tool_completion.call_args_list[2].args[0]
+                             if m.get("role") == "tool" and "UNCERTAIN_SKILL_RETRY_BLOCKED" in m.get("content", ""))
+        self.assertIsNotNone(second_result)
+
+    async def test_complete_coordinates_and_entity_navigation_are_not_blocked(self):
+        from app.orchestration.coordinate_guard import incomplete_coordinate_navigation
+        for message in ("去坐标100 64 200", "前往X100、Y64、Z200", "走到100,64,200", "带我去新箱子旁边"):
+            self.assertFalse(incomplete_coordinate_navigation(message), message)
+
+    async def test_failed_auxiliary_action_reminder_follows_complete_tool_batch(self):
+        runtime, llm, client = self.runtime()
+        client.catalog.return_value = ({n: {**demo_definition(), "name": n} for n in ("sort_container", "demo")}, 1)
+        client.execute.side_effect = [
+            {"success": False, "tool": "sort_container", "data": None, "error": {"code": "WINDOW_CHANGED"}},
+            {"success": True, "tool": "demo", "data": {"status": "completed"}, "error": None}]
+        seen = []
+        async def answer(messages, *_args, **_kwargs):
+            seen.append(json.loads(json.dumps(messages)))
+            if len(seen) == 1:
+                return {"tool_calls": [tool_call("sort_container", identity="sort"), tool_call("demo", identity="other")]}
+            return {"tool_calls": [finish_call("入库已完成，整理未确认。") ]}
+        llm.tool_completion.side_effect = answer
+        result = await runtime.run(MessageRequest(player="Steve", message="存好物品"))
+        self.assertEqual(result["reply"], "入库已完成，整理未确认。")
+        messages = seen[1]
+        note = next(i for i, m in enumerate(messages) if "[编排器结果核验]" in (m.get("content") or ""))
+        results = [i for i, m in enumerate(messages) if m.get("role") == "tool"]
+        self.assertEqual(len(results), 2)
+        self.assertGreater(note, max(results))
+        self.assertIn("不能声称", messages[note]["content"])
+
+    def test_auxiliary_notes_distinguish_throw_from_receipt(self):
+        thrown = {"success": True, "data": {"status": "completed", "dropped": 3, "deliveryConfirmed": False}}
+        self.assertIn("不证明玩家已拾取", AgentRuntime._outcome_note("drop_item", thrown))
+        self.assertIn("未确认抛出", AgentRuntime._outcome_note("drop_item", {"success": False, "data": None}))
+        self.assertIsNone(AgentRuntime._outcome_note("sort_container", {"success": True, "data": {"status": "completed", "verified": True}}))
+
     async def test_explicit_drop_uses_real_tool_even_for_last_diamond(self):
         runtime, llm, client = self.runtime()
         schema = {"type": "object", "properties": {
@@ -497,6 +573,54 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await runtime.run(MessageRequest(player="Steve", message="执行"))
         self.assertEqual(result["reply"], "修好后完成。")
         self.assertEqual(client.execute.await_count, 0)
+
+    async def test_mixed_control_batches_reject_every_call_and_explain_skill_rule(self):
+        skill_args = {"skill": "craft_item", "arguments": {"item_name": "iron_leggings", "count": 1}}
+        for first in ("update_plan", "inspect_recipe", "execute_skill"):
+            with self.subTest(first=first):
+                runtime, llm, client, skills = self.skill_runtime()
+                definitions, generation = client.catalog.return_value
+                definitions["inspect_recipe"] = {**demo_definition(), "name": "inspect_recipe"}
+                corrected = tool_call("execute_skill", skill_args, identity="corrected")
+                mixed = [tool_call(first, skill_args if first == "execute_skill" else {}, identity="bad1"),
+                         tool_call("execute_skill", skill_args, identity="bad2")]
+                step = 0
+
+                async def respond(messages, _tools, **_kwargs):
+                    nonlocal step
+                    step += 1
+                    if step == 1:
+                        return {"tool_calls": mixed}
+                    if step == 2:
+                        client.execute.assert_not_awaited()
+                        skills.submit.assert_not_awaited()
+                        feedback = messages[-1]["content"]
+                        self.assertIn("execute_skill", feedback)
+                        self.assertIn("tool_calls", feedback)
+                        self.assertIn("本批次未执行任何调用", feedback)
+                        return {"tool_calls": [corrected]}
+                    return {"tool_calls": [finish_call()]}
+
+                llm.tool_completion.side_effect = respond
+                result = await runtime.run(MessageRequest(player="Steve", message="制作铁护腿"))
+                self.assertEqual(result["reply"], "搞定了。")
+                skills.submit.assert_awaited_once()
+                client.execute.assert_not_awaited()
+
+    async def test_finish_mixed_with_game_call_does_not_execute_game_call(self):
+        runtime, llm, client = self.runtime()
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [finish_call(), tool_call("demo", identity="mixed-game")]},
+            {"tool_calls": [finish_call(identity="separate-finish")]}]
+        await runtime.run(MessageRequest(player="Steve", message="结束"))
+        client.execute.assert_not_awaited()
+
+    def test_single_control_rule_is_in_system_and_each_control_description(self):
+        from app.orchestration.prompts import orchestrator_system
+        from app.orchestration.tools import FINISH_TOOL, UPDATE_PLAN_TOOL, SINGLE_CONTROL_CALL_RULE, execute_skill_tool
+        self.assertIn(SINGLE_CONTROL_CALL_RULE, orchestrator_system())
+        for tool in (FINISH_TOOL, UPDATE_PLAN_TOOL, execute_skill_tool(create_skill_registry().list())):
+            self.assertTrue(tool["function"]["description"].startswith(SINGLE_CONTROL_CALL_RULE))
 
     async def test_guardrail_finishes_without_infinite_loop(self):
         runtime, llm, client = self.runtime(task_max_steps=2, task_max_tool_calls=1,

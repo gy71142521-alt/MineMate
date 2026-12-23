@@ -7,6 +7,7 @@ from ..base import Skill
 from ..explore_and_find import distance, player, position
 from ..models import SkillCheck, SkillVerification
 from ..runtime import SkillRuntime
+from ..production_supplies import ProductionSupplies
 from . import metadata
 from .metadata import CraftParameters
 
@@ -21,8 +22,11 @@ class CraftItem(Skill):
     success_criteria = metadata.SUCCESS_CRITERIA
     required_tools = metadata.REQUIRED_TOOLS
 
+    def __init__(self, store=None, world_id="local-lan"):
+        self.store, self.world_id = store, world_id
+
     async def execute(self, runtime: SkillRuntime, parameters: CraftParameters) -> dict:
-        return await _Craft(runtime, parameters).run()
+        return await _Craft(runtime, parameters, self.store, self.world_id).run()
 
     def verify(self, parameters, data, before, after):
         _, dimension = player(after)
@@ -40,7 +44,7 @@ class CraftItem(Skill):
 
 
 class _Craft:
-    def __init__(self, runtime: SkillRuntime, parameters: CraftParameters):
+    def __init__(self, runtime: SkillRuntime, parameters: CraftParameters, store=None, world_id="local-lan"):
         self.runtime, self.p, self.serial = runtime, parameters, 0
         self.data = {"stage": "resolving", "query": parameters.item_name, "item_name": None,
                      "count_mode": "increase", "requested_increase": parameters.count,
@@ -48,7 +52,11 @@ class _Craft:
                      "origin": None, "dimension": None, "recipe": None, "recipes_truncated": False,
                      "material_shortages": [], "table_position": None, "tables_truncated": False,
                      "table_attempts": [], "workbench_check": None,
-                     "craft_submitted": False, "tool_result": None}
+                     "craft_submitted": False, "tool_result": None,
+                     "awaiting_player": False, "missing_items": []}
+        self.supplies = ProductionSupplies(runtime, store, world_id, parameters.search_radius,
+                                           self.data, self.progress)
+        self.auto_supply = store is not None
 
     def progress(self, stage: str) -> None:
         self.data["stage"] = stage
@@ -75,7 +83,7 @@ class _Craft:
         inventory_counts(world)
         return world
 
-    async def recipe(self) -> dict:
+    async def recipe(self, *, supply=False) -> dict:
         self.progress("checking_recipe")
         result = await self.call("inspect_recipe", {"item_name": self.data["item_name"],
                                                    "count": self.p.count, "max_results": 16})
@@ -112,6 +120,17 @@ class _Craft:
                 feasible.append(recipe)
         self.data["material_shortages"] = shortages[:4]
         if not feasible:
+            if shortages and supply and self.auto_supply:
+                # 仅为当前真实配方取缺额，不为备选配方重复取料。
+                chosen = min(shortages, key=lambda r: sum(i["missing"] for i in r["ingredients"]))
+                remaining = await self.supplies.ensure(chosen["ingredients"])
+                if not remaining:
+                    return await self.recipe()
+                self.data.update(awaiting_player=True, missing_items=remaining)
+            if shortages:
+                chosen = min(shortages, key=lambda r: sum(i["missing"] for i in r["ingredients"]))
+                if not self.data["missing_items"]:
+                    self.data.update(awaiting_player=True, missing_items=chosen["ingredients"])
             self.progress("materials_missing" if shortages else "unsupported_recipe")
             raise ExecutionError("MATERIALS_MISSING" if shortages else "UNSUPPORTED_RECIPE")
         # 无台配方优先，避免仅因背包合成就移动或打开窗口。
@@ -188,7 +207,7 @@ class _Craft:
         targets = [p for p in targets if distance(self.data["origin"], p) <= self.p.search_radius]
         targets.sort(key=lambda p: distance(self.data["origin"], p))
         if not targets:
-            raise ExecutionError("WORKBENCH_NOT_FOUND")
+            return await self.supply_workbench()
         seen = set()
         for target in targets[:8]:
             key = tuple(target[a] for a in ("x", "y", "z"))
@@ -202,7 +221,26 @@ class _Craft:
                 self.data["table_position"] = target
                 self.runtime.report_progress(self.data)
                 return target
+        if (self.auto_supply and self.p.table_position is None
+                and (inventory_counts(await self.world()).get("crafting_table", 0)
+                     or self.supplies.store.list(self.supplies.world_id, self.data["dimension"]))):
+            return await self.supply_workbench()
         raise self.workbench_failure()
+
+    async def supply_workbench(self) -> dict:
+        if not self.auto_supply or self.p.table_position is not None:
+            raise ExecutionError("WORKBENCH_NOT_FOUND")
+        missing = await self.supplies.ensure([{"name": "crafting_table", "count": 1}])
+        if missing:
+            self.data.update(awaiting_player=True, missing_items=missing)
+            self.progress("workbench_missing")
+            raise ExecutionError("WORKBENCH_NOT_FOUND")
+        target = await self.supplies.place_facility("crafting_table", self.call)
+        if not await self.inspect_table(target):
+            raise self.workbench_failure()
+        self.data["table_position"] = target
+        self.progress("workbench_placed")
+        return target
 
     async def run(self) -> dict:
         world = await self.world()
@@ -219,7 +257,7 @@ class _Craft:
         self.data["item_name"] = candidates[0]["name"]
         self.data["initial_count"] = inventory_counts(world).get(self.data["item_name"], 0)
         self.data["current_count"] = self.data["initial_count"]
-        recipe = await self.recipe()
+        recipe = await self.recipe(supply=True)
         table = await self.workbench() if recipe["requiresTable"] else None
         # 移动后重新读材料/配方/工作台，避免按早先的可用状态提交修改。
         await self.world()

@@ -4,12 +4,13 @@ from pydantic import Field
 from ..models import SkillParameters
 
 NAME = "smelt_item"
-DESCRIPTION = "查询真实配方，寻找并接近兼容普通熔炉，按容量投入原料和燃料，核验实际投放后结束；不等待加工或取出产品。"
+DESCRIPTION = "先用背包及登记仓库的原料、燃料；优先附近兼容熔炉，无炉时从背包/仓库取炉放置。按真实配方投料并核验，缺料告知玩家等待；不自动采集，不等待加工或取产品。"
 PRECONDITIONS = ("bot_ready", "inventory_available", "recipe_available", "materials_available", "compatible_furnace_available")
 SUCCESS_CRITERIA = ("input_deposited", "fuel_deposited", "furnace_load_confirmed", "same_dimension")
 REQUIRED_TOOLS = ("resolve_resource", "inspect_smelting_recipe", "find_block", "inspect_block",
                   "find_interaction_positions", "goto_position", "get_movement_task", "open_furnace",
-                  "furnace_add_input", "furnace_add_fuel")
+                  "furnace_add_input", "furnace_add_fuel", "classify_container_item",
+                  "open_container", "transfer_item", "sort_container", "inspect_placement", "place_block")
 
 
 class FurnacePosition(SkillParameters):

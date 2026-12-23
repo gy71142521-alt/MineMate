@@ -6,6 +6,7 @@ from ..base import Skill
 from ..explore_and_find import distance, player, position
 from ..models import SkillCheck, SkillVerification
 from ..runtime import SkillRuntime
+from ..production_supplies import ProductionSupplies
 from . import metadata
 from .metadata import SmeltParameters
 
@@ -20,12 +21,17 @@ class SmeltItem(Skill):
     success_criteria = metadata.SUCCESS_CRITERIA
     required_tools = metadata.REQUIRED_TOOLS
 
+    def __init__(self, store=None, world_id="local-lan"):
+        self.store, self.world_id = store, world_id
+
     async def execute(self, runtime: SkillRuntime, parameters: SmeltParameters) -> dict:
-        return await _Smelt(runtime, parameters).run()
+        return await _Smelt(runtime, parameters, self.store, self.world_id).run()
 
     def verify(self, parameters, data, before, after):
         _, dimension = player(after)
         old, new = inventory_counts(before), inventory_counts(after)
+        for name, amount in data.get("supplied_items", {}).items():
+            old[name] = old.get(name, 0) + amount
         consumed = old.get(data["input_name"], 0) - new.get(data["input_name"], 0)
         furnaces = data.get("furnaces", [])
         fuel_counts = {}
@@ -67,7 +73,7 @@ class SmeltItem(Skill):
 
 
 class _Smelt:
-    def __init__(self, runtime: SkillRuntime, parameters: SmeltParameters):
+    def __init__(self, runtime: SkillRuntime, parameters: SmeltParameters, store=None, world_id="local-lan"):
         self.runtime, self.p, self.serial = runtime, parameters, 0
         self.current = None
         self.used = set()
@@ -84,7 +90,13 @@ class _Smelt:
                      "output_taken": 0, "polls": 0, "wait_elapsed": 0,
                      "completion_scope": "furnace_loading", "smelting_completed": None,
                      "fuel_pending_count": 0, "requires_fuel_followup": False,
-                     "remaining_input": parameters.count, "furnaces": []}
+                     "remaining_input": parameters.count, "furnaces": [],
+                     "awaiting_player": False, "missing_items": []}
+        self.auto_supply = store is not None
+        self.supplies = ProductionSupplies(runtime, store, world_id, parameters.search_radius,
+                                           self.data, self.progress)
+        self.supplied_furnace = False
+        self.fuel_checked = set()
 
     def progress(self, stage: str) -> None:
         self.data["stage"] = stage
@@ -232,6 +244,15 @@ class _Smelt:
         targets = sorted({tuple(p[a] for a in ("x", "y", "z")): p for p in targets
                           if distance(self.data["origin"], p) <= self.p.search_radius}.values(), key=lambda p: distance(self.data["origin"], p))
         if not targets:
+            if self.auto_supply and self.p.furnace_position is None and not self.supplied_furnace:
+                missing = await self.supplies.ensure([{"name": "furnace", "count": 1}])
+                if not missing:
+                    target = await self.supplies.place_facility("furnace", self.call)
+                    self.supplied_furnace = True
+                    # 放置后重新从世界读取，不能把工具返回文字当作设施存在。
+                    return await self.select_furnace()
+                self.data.update(awaiting_player=True, missing_items=missing)
+                self.progress("furnace_missing")
             raise ExecutionError("FURNACE_NOT_FOUND")
         for target in targets[:8]:
             if tuple(target[a] for a in ("x", "y", "z")) in self.used:
@@ -267,8 +288,11 @@ class _Smelt:
             recipe = await self.recipe(queued + amount)
             inventory = inventory_counts(await self.world())
             if inventory.get(self.data["input_name"], 0) < self.data["remaining_input"]:
+                self.input_shortage(inventory)
                 raise ExecutionError("MATERIALS_MISSING")
             plan = self.fuel_plan(state, recipe, inventory, reserve_input=self.data["remaining_input"])
+            if plan is None and self.auto_supply:
+                plan = await self.supply_fuel(state, recipe)
             if plan is None:
                 entry["reason"] = "FUEL_MISSING_OR_CONFLICT"
                 continue
@@ -278,6 +302,45 @@ class _Smelt:
             return state
         self.progress("furnace_unavailable")
         raise ExecutionError("NO_COMPATIBLE_FURNACE")
+
+    async def supply_fuel(self, state, recipe):
+        stored = state.get("fuel")
+        specified = self.data["fuel_name"] or (stored["name"] if stored else None)
+        options = [f for f in recipe["fuels"] if specified is None or f["name"] == specified]
+        options.sort(key=lambda f: (f["name"] != "coal", f["missing"], f["count"]))
+        shortages = []
+        for fuel in options[:4]:
+            reserved = sum(f.get("fuel_reserved", 0) for f in self.data["furnaces"]
+                           if f.get("fuel_name") == fuel["name"])
+            amount = max(0, fuel["count"] - (stored["count"] if stored else 0)) + reserved
+            if fuel["name"] == self.data["input_name"]:
+                amount += self.data["remaining_input"]
+            key = (fuel["name"], amount)
+            if key not in self.fuel_checked:
+                self.fuel_checked.add(key)
+                missing = await self.supplies.ensure([{"name": fuel["name"], "count": amount}])
+                if not shortages:
+                    shortages = missing
+            plan = self.fuel_plan(state, recipe, inventory_counts(await self.world()),
+                                  reserve_input=self.data["remaining_input"])
+            if plan is not None:
+                # 出库可能移动到仓库，投料前必须回到原炉并再次核验。
+                if not await self.approach(self.data["furnace_position"]):
+                    raise ExecutionError("FURNACE_UNREACHABLE_OR_CHANGED")
+                self.data.update(awaiting_player=False, missing_items=[])
+                return plan
+        if shortages:
+            self.data.update(awaiting_player=True, missing_items=shortages)
+        return None
+
+    def input_shortage(self, counts):
+        available = counts.get(self.data["input_name"], 0)
+        missing = max(0, self.data["remaining_input"] - available)
+        self.data.update(awaiting_player=True, material_shortage=missing,
+                         missing_items=[{"name": self.data["input_name"],
+                                         "count": self.data["remaining_input"],
+                                         "available": available, "missing": missing}])
+        self.progress("materials_missing")
 
     async def add_fuel(self, plan: dict) -> None:
         self.current.update(fuel_name=plan["name"], fuel_reserved=0 if plan["active_only"] else max(
@@ -311,8 +374,14 @@ class _Smelt:
                          initial_output_count=counts.get(self.data["output_name"], 0),
                          current_output_count=counts.get(self.data["output_name"], 0))
         if self.data["initial_input_count"] < self.p.count:
-            self.data["material_shortage"] = self.p.count - self.data["initial_input_count"]
-            self.progress("materials_missing")
+            if self.auto_supply:
+                missing = await self.supplies.ensure([{"name": self.data["input_name"], "count": self.p.count}])
+                if missing:
+                    self.data.update(awaiting_player=True, missing_items=missing)
+                else:
+                    self.data["initial_input_count"] = inventory_counts(await self.world()).get(self.data["input_name"], 0)
+        if self.data["initial_input_count"] < self.p.count:
+            self.input_shortage(inventory_counts(await self.world()))
             raise ExecutionError("MATERIALS_MISSING")
         # 先填当前炉，装满后把剩余原料分配给其它兼容炉；全部副作用仍串行执行。
         while self.data["remaining_input"] > 0:
@@ -346,6 +415,7 @@ class _Smelt:
         recipe = await self.recipe(queued + amount)
         inventory = inventory_counts(await self.world())
         if inventory.get(self.data["input_name"], 0) < self.data["remaining_input"]:
+            self.input_shortage(inventory)
             raise ExecutionError("MATERIALS_MISSING")
         plan = self.fuel_plan(state, recipe, inventory, reserve_input=self.data["remaining_input"])
         if plan is None:

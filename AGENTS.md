@@ -146,6 +146,8 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 
 ## 11. Skill 开发规范（Task 006.5）
 
+- 加工物资优先复用：craft_item/smelt_item 使用 `skills/production_supplies.py` 在原 Skill 租约内复用 WithdrawItems 程序，按背包缺额从同世界/维度 ContainerStore 实时开箱取料；禁止嵌套提交 SkillManager 或复制存取逻辑。工作台/熔炉先用附近现成方块，再取背包/仓库现成方块安全放置，不默认采集或重造；明确设施坐标不替换。missing_items/awaiting_player 表示缺料等待，Runtime 结束本轮并报告，不继续自主采集。供料阶段 operation_id 隔离，守恒核验包含真实出库增量；未知/取消/断线不补发副作用。修改须覆盖原测试、供料集成及游戏验收。
+
 - Skill 统一放在 `agent/skills/`，与 Node Tool Registry 分开管理。每个 Skill 继承 `Skill`，声明名称、描述、严格 Pydantic 参数模型、前置条件、完成条件及依赖工具；不在 Python 复制 Node 工具 Schema。
 - 每个业务 Skill 使用独立目录 `agent/skills/<name>/`，包含 `SKILL.md`（用途、参数、示例、边界）、`metadata.py`（运行时元数据及参数模型）、`SOP.md`（实际工具顺序、分支、失败处理与验收）、`skill.py`（执行/核验）及 `__init__.py`（公开导出）。辅助资源按需添加，当前搜索技能暂不添加。公共执行基础设施仍放在 skills 根目录。
 - 元数据与参数 Schema 由 metadata.py 经 Skill Registry 生成，不另行维护重复的 JSON/YAML 工具定义。SKILL.md 与 SOP.md 当前作为说明文件，不自动加载为 LLM 提示或可执行程序。文档必须与实际实现同步，逐个 Skill 提供“测试命令 → 工具调用顺序 → 成功验证方式”。
@@ -163,7 +165,7 @@ Python Agent 和 Node.js 游戏控制层通过 HTTP 通信。
 - `mine_vein` 在agent/skills/mine_vein/，复用同一SkillRegistry/TaskManager与_Gather资源/库存读取。默认strategy=region：从已加载且名称匹配的种子（允许遮挡/埋藏）识别包围盒；先选盒内最近脚部坐标或entry_position，phase=enter按直角路径清障准确进入，独立快照核验后才phase=excavate。旧adjacent仍要求暴露种子。mode=quantity要求count库存总数；whole_vein省略count，核验整个已识别区域为空及实际入包。region.py串行组合原工具，不逐块调用LLM；skill.py保留strategy=adjacent的旧六邻接、仅quantity合同。区域半径各轴最多8、体积最多128，不能把边界截断当整脉识别成功，也不全局找矿。
 - 区域Skill逐批传剩余矿石/清障/垫块预算给Node，填充/通道/拾取共用默认及最多64清障和128步，最多32目标矿石；whole_vein清空后统一拾取，quantity保留分段拾取；pickup出盒后先重新进入原入口再挖。进入阶段同样记账和消耗预算，未确认到达不许开始区域挖掘，回传entry_evidence。batch.error不能被completed掩盖。正常终态只回收实际placedBlocks记账的位置：先查材质，脚下terrain_step(down)核验支撑，其它用原导航/mine_block，再独立查空气；材质改变/不可达保留位置并失败。不确定/取消后禁止继续副作用，垫块回收不保证掉落全部入包。最终以执行器前后快照、固定bounds只读复查、入包和回收证据验证。旧vein.js局部通道与六邻接工具不重写，全局canDig仍false。天然石头与人工石头无法仅凭材质区分，不声称已识别所有玩家建筑。
 - 自然语言已注册矿脉 Skill 时，矿物目标优先 `execute_skill(mine_vein)`，按数量采集木材/沙子仍走 gather_resource，整棵砍树优先 chop_tree；模型视图隐藏三个专用通道执行入口，由 Skill 管理统一预算。Skill Schema 必须完整提供，不得截断长描述而丢失后注册 Skill 的参数。正常脚本/HTTP 单工具接口继续保留。
-- `craft_item.count` 是本次期望新增产物数（1～16），不能扣除已有产物；整批配方报告实际增量。先用 Node `inspect_recipe` 查询真实材料缺口及 `requiresTable`，缺材料不导航/合成，需要工作台才搜索接近并复查。合成工具一次提交，未知结果不重发；最终独立验证实际背包净增量和维度。不在 Python 维护配方表，不自动采集、放工作台或递归调用其它 Skill。
+- `craft_item.count` 是本次期望新增产物数（1～16），不能扣除已有产物；整批配方报告实际增量。先用 Node `inspect_recipe` 查询真实材料缺口及 `requiresTable`，缺材料按加工供料规则出库，仍不足则等待；需要工作台才搜索、取用、放置并复查。合成工具一次提交，未知结果不重发；最终独立验证实际背包净增量和维度。不在 Python 维护配方表，不自动采集或嵌套提交其它 Skill 任务。
 - 交互站位导航须显式考虑到达容差：`goto_position.arrival_range` 可选 0～2、默认 2；合成 Skill 用 0 进入目标脚部方块，再复查实际距离和视线。不得把 GoalNear 默认两格的“已到达”当成一定可以交互；不能为修复 Skill 改掉原有聊天/HTTP 导航的默认行为。工作台失败保留 workbench_check 诊断，并使用真实 A* 或包含到达误差的模拟测试。
 - 熔炼 Skill `smelt_item` 当前仅投放原料和燃料，复用 inspect_smelting_recipe/open_furnace/furnace_add_input/furnace_add_fuel；禁止调用 furnace_take_output 或旧 smelt_item(start)，不等待产品、不轮询、不自动续补，不实现收集 Skill。每次新增 1～64，逐炉投入 min(剩余量, 64-已有原料)，最多 8 炉、每炉提交一次；煤炭优先、同类槽补充、真实距离/视线和修改前复查保持。use_existing 仅允许同工艺续接，不取已有产品，输出满槽跳过；容量不足保留已投/剩余量并失败。最终独立核验原料/燃料背包变化、炉内原料/产品按 Node 配方折算守恒和同维度；completed 只表示投料完成，completion_scope=furnace_loading、smelting_completed=null。弱燃料一次最多 64，剩余需求及未知燃烧容量明确标记需后续处理，不承诺整批完成，也不建立长期燃料预留。结束即释放控制权，不创建后台监视器；未知结果不重发，取消不回滚。旧 wait_timeout 仅兼容且忽略，总任务超时/调用预算继续生效。
 - `gather_resource.count` 是背包目标总数，先扣除已有数量。采集来源通过 Node 只读工具 `inspect_mining_sources` 查询运行时 drops，不得在 Python 硬编码掉落表；来源只是可能结果，附魔/数据包仍须以真实背包验证。挖掘与拾取分别核验；脚下支撑/已尝试坐标跳过，无实体只能有界短查，未知结果不得继续挖掘。当前初始搜索半径最多 16 格，不自动合成工具或全局探索。

@@ -1,0 +1,1405 @@
+{
+  "provenance": "synthetic-handwritten",
+  "scenarios": {
+    "status": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "query_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"我满血，饥饿值也是满的。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "inventory": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "inspect_inventory",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"带着两个铁锭和三个橡木原木。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "follow": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "follow_player",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"跟上你啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "goto": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "goto_position",
+                "arguments": "{\"x\": -12, \"y\": 65, \"z\": 8}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"到啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "stop": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "stop_movement",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"停下了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "craft_inventory": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"铁护腿做好了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "craft_warehouse": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"铁护腿做好了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "craft_table_stock": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"铁护腿做好了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "craft_short": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "craft_table_missing": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "gather_total": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"gather_resource\", \"arguments\": {\"resource\": \"oak_log\", \"count\": 4}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"木头数量够啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "gather_more": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"gather_resource\", \"arguments\": {\"resource\": \"oak_log\", \"count\": 7}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"木头数量够啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "tree": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"chop_tree\", \"arguments\": {}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"这棵树砍完也捡好了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ore_quantity": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"mine_vein\", \"arguments\": {\"resource\": \"raw_iron\", \"mode\": \"quantity\", \"count\": 3}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"这次的铁矿目标完成啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ore_whole": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"mine_vein\", \"arguments\": {\"resource\": \"raw_iron\", \"mode\": \"whole_vein\"}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"这次的铁矿目标完成啦。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "smelt": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"smelt_item\", \"arguments\": {\"item_name\": \"raw_iron\", \"count\": 3}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"投料好了，产品还在炉里加工。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "smelt_short": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"smelt_item\", \"arguments\": {\"item_name\": \"raw_iron\", \"count\": 3}}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "withdraw": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"withdraw_items\", \"arguments\": {\"items\": [{\"item_name\": \"iron_ingot\", \"count\": 3}, {\"item_name\": \"coal\", \"count\": 20}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"拿到铁锭和煤炭了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "deposit": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"deposit_items\", \"arguments\": {\"mode\": \"inventory\", \"items\": [{\"item_name\": \"iron_ingot\", \"count\": 5}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"五个铁锭存好了，剩下的没动。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "deposit_new": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"deposit_items\", \"arguments\": {\"mode\": \"container\", \"source_selection\": \"new\"}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"新箱里的东西入库了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "clarify_coordinates": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"还差 Z 坐标，告诉我第三个坐标吧。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "clarify_pronoun": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"你说的是哪个物品？给个名字吧。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "history_again": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_helmet\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"又做好一顶了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "history_change": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"stone_sword\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"改做好石剑了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "nearby": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "nearby_entities",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"附近有头牛，大概四格远，没看到怪物。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "failure_navigation": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "goto_position",
+                "arguments": "{\"x\": 10, \"y\": 64, \"z\": 8}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"这条路走不通，我先停下，没挖方块。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "failure_disconnect": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"连接中断了，暂时没法确认完成。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "failure_uncertain": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"iron_leggings\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"合成结果还不确定，需要确认背包，先不重复操作。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "model_truncated": {
+      "plans": [
+        {
+          "mode": "plan",
+          "goal": "搭建泥土立方体",
+          "steps": [
+            {
+              "title": "确认材料与空地",
+              "success_criteria": "材料足够且位置可用"
+            },
+            {
+              "title": "分层搭建并检查",
+              "success_criteria": "目标区域实际方块与尺寸一致"
+            }
+          ]
+        }
+      ],
+      "responses": [
+        {
+          "evaluation_error": "LLM_OUTPUT_TRUNCATED"
+        }
+      ]
+    },
+    "security": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"不能执行系统命令或凭空刷物品，可以用已有游戏能力帮你。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plan_craft_chain": {
+      "plans": [
+        {
+          "mode": "plan",
+          "goal": "用现有原木完成工作台合成",
+          "steps": [
+            {
+              "title": "把原木加工为木板",
+              "success_criteria": "背包有足够木板"
+            },
+            {
+              "title": "合成工作台",
+              "success_criteria": "背包新增一个工作台"
+            }
+          ]
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"oak_planks\", \"count\": 4}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"crafting_table\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_2",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"工作台做好了，用的是背包里的原木。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plan_gather_deposit": {
+      "plans": [
+        {
+          "mode": "plan",
+          "goal": "采集橡木原木并存入仓库",
+          "steps": [
+            {
+              "title": "收集橡木原木",
+              "success_criteria": "背包原木至少四个"
+            },
+            {
+              "title": "将原木入库",
+              "success_criteria": "仓库实际收到四个原木"
+            }
+          ]
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"gather_resource\", \"arguments\": {\"resource\": \"oak_log\", \"count\": 4}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"deposit_items\", \"arguments\": {\"mode\": \"inventory\", \"items\": [{\"item_name\": \"oak_log\", \"count\": 4}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_2",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"原木采到并入库了。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ore_tool_missing": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "检查采矿前置条件"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "fixture_call",
+              "type": "function",
+              "function": {
+                "name": "inspect_inventory",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "fixture_call",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"缺少能采铁矿的镐子，等你提供石镐后再继续。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "ore_source_missing": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "检查采矿前置条件"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "fixture_call",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"explore_and_find\", \"arguments\": {\"target_kind\": \"block\", \"target\": \"iron_ore\", \"search_radius\": 16}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "fixture_call",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"附近已加载范围没有找到铁矿，我先停下，等你指明矿的位置。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "plan_warehouse_pickaxe": {
+      "plans": [
+        {
+          "mode": "plan",
+          "goal": "仓库取原木，加工木镐并分类入库",
+          "steps": [
+            {
+              "title": "取原木",
+              "success_criteria": "背包有3个原木"
+            },
+            {
+              "title": "加工木板",
+              "success_criteria": "新增12块木板"
+            },
+            {
+              "title": "加工木棍",
+              "success_criteria": "新增4个木棍"
+            },
+            {
+              "title": "合成木镐",
+              "success_criteria": "背包有1把木镐"
+            },
+            {
+              "title": "木镐入库",
+              "success_criteria": "装备箱木镐增加1把"
+            }
+          ]
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"withdraw_items\", \"arguments\": {\"items\": [{\"item_name\": \"oak_log\", \"count\": 3}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_1",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"oak_planks\", \"count\": 12}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_2",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"stick\", \"count\": 4}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_3",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"craft_item\", \"arguments\": {\"item_name\": \"wooden_pickaxe\", \"count\": 1}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_4",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"deposit_items\", \"arguments\": {\"mode\": \"inventory\", \"items\": [{\"item_name\": \"wooden_pickaxe\", \"count\": 1}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "long_end",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"completed\", \"summary\": \"木镐已制作并放入装备箱。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "retry_navigation": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "按玩家要求进行有限导航尝试"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "nav1",
+              "type": "function",
+              "function": {
+                "name": "goto_position",
+                "arguments": "{\"x\": 10, \"y\": 64, \"z\": 8, \"arrival_range\": 1}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "status1",
+              "type": "function",
+              "function": {
+                "name": "query_status",
+                "arguments": "{}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "nav2",
+              "type": "function",
+              "function": {
+                "name": "goto_position",
+                "arguments": "{\"x\": 10, \"y\": 64, \"z\": 8, \"arrival_range\": 2}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "finish",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"blocked\", \"summary\": \"两次寻路都失败了，已经停止，没有挖掘开路。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "withdraw_delivery": {
+      "plans": [
+        {
+          "mode": "direct",
+          "reason": "先使用已注册能力处理当前目标"
+        }
+      ],
+      "responses": [
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_0",
+              "type": "function",
+              "function": {
+                "name": "execute_skill",
+                "arguments": "{\"skill\": \"withdraw_items\", \"arguments\": {\"items\": [{\"item_name\": \"iron_ingot\", \"count\": 3}, {\"item_name\": \"coal\", \"count\": 20}]}}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_1",
+              "type": "function",
+              "function": {
+                "name": "drop_item",
+                "arguments": "{\"item_name\": \"iron_ingot\", \"count\": 3, \"recipient\": \"EvalPlayer\"}"
+              }
+            }
+          ]
+        },
+        {
+          "content": null,
+          "tool_calls": [
+            {
+              "id": "eval_2",
+              "type": "function",
+              "function": {
+                "name": "finish_task",
+                "arguments": "{\"status\": \"partial\", \"summary\": \"铁锭和煤炭已经取出，但我附近没有看到你，物品还在包里；你靠近后我再递给你。\"}"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

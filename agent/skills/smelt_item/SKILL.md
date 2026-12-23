@@ -7,9 +7,11 @@ description: 查询配方并寻找兼容普通熔炉，精确接近后按容量�
 
 ## 职责与入口
 
-Python/API 名称仍为 `smelt_item`，说明文件名称为 `smelt-item`。通过 Skill HTTP API 或测试脚本调用；当前自然语言仍走 Task 006 工具调用，Skill 自动路由留待阶段 F。
+Python/API 名称仍为 `smelt_item`，说明文件名称为 `smelt-item`。通过 Skill HTTP API、测试脚本或自然语言 `execute_skill` 调用。
 
 此 Skill 只启动熔炼：找炉、接近、检查、投入原料与燃料、核验转移、关闭窗口并释放控制权。`completed` 仅指投料目标完成，`completion_scope=furnace_loading`；`smelting_completed=null` 表示未验证熔炼完成。没有后台等待、自动收取或后续补燃料，产品留在炉内。尚未实现收集产品 Skill。
+
+原料优先背包，不足从已登记仓库实时取缺额。附近没有熔炉时，可拿取背包/仓库中的现成炉在安全空位放置；不自动造炉或采矿。没有可用燃料时，按 Node 返回的配方最多检查 4 种适用燃料，煤炭优先；已有燃料槽只补同类。缺口会通过 `missing_items` 和 `awaiting_player` 反馈并停止自然语言任务等待下一步。取燃料后回到原炉重新检查，背包核验包含已确认的出库增量。
 
 `metadata.py` 是运行时说明和参数的唯一来源，`skill.py` 实现确定性执行与核验，`SOP.md` 说明实际步骤；说明文件暂不加载到 LLM。
 

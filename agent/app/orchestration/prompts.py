@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from .models import PlanDecision
 from ..persona import PERSONA_PROMPT
+from .tools import SINGLE_CONTROL_CALL_RULE
 
 
 PLANNER_PROMPT = """你是 MineMate 的任务规划器。判断玩家目标应该“直接执行”还是“先规划再执行”。
@@ -31,10 +32,11 @@ PLANNER_PROMPT = """你是 MineMate 的任务规划器。判断玩家目标应�
 - 每步可以在 skill 字段标明依赖的已注册技能。做石镐、工作台或熔炉时先检查配方和已有材料，按缺口采集、合成中间物、需要时放置并复查工作台，最后合成并核验新增。熔炼投料与明确要求收取成品是两个独立目标。
 - 计划 2-8 步，每步是“结果”而不是固定的工具调用；
 - 不要写坐标、物品数量以外的内部参数或工具名；
-- 材料不足/需要前置步骤时必须拆成步骤；
+- 加工任务先检查真实配方、背包、仓库材料和现有工作方块；材料不足时安排报告缺口并等待，不默认采集；
 - 信息不足或目标本身很简单时用 direct；
 - 不要为了形式强行规划。
-- 若有已注册 Skill 覆盖目标，按 Skill 能力划分检查点；不要安排模型重复展开其内部采集、搜索、合成或投料步骤。缺少的材料、工作台制作/放置仍要规划。
+- 字段名必须严格匹配上述示例；每步title不超过30字、success_criteria不超过60字，整个计划尽量简短。保证JSON完整闭合，不添加工具参数、解释或额外字段。
+- 若有已注册 Skill 覆盖目标，按 Skill 能力划分检查点；不要安排模型重复展开其内部采集、搜索、合成或投料步骤。合成/熔炼 Skill 会优先使用背包和登记仓库物资、附近工作方块；不默认安排砍树制作工作台。
 
 可用工具概览：
 {tools}
@@ -48,6 +50,8 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 - 终态核验条件不能由更新计划自行降低。玩家明确插话换目标时才用 update_plan 同时指定新 goal 与 outcome，并复查当前世界。上轮未完成事项不可自动重放。
 - 先用 inspect_recipe 检查工作台、石镐、熔炉及中间材料的真实缺口；同一物品只补缺口，按实际配方依次选择采集、合成、放置、复查及最终合成。不要假定地下资源必然可达。
 - 投料后如果玩家明确要求拿到成品，按返回的炉子坐标逐炉靠近，open_furnace 检查真实输出后用 furnace_take_output 整栈取出，可传 wait_seconds=15 有界等候。不要取走未授权的已有产品。空槽不要连续轮询，报告尚在加工。未达到入包数量不能结束为完成。
+- execute_skill、update_plan、finish_task 每次必须单独出现在一条响应中，tool_calls 数组只含这一项。禁止把 update_plan 和 execute_skill、inspect_recipe 和 execute_skill、两个 execute_skill 或 finish_task 与其他调用放在同一条响应中。
+- 正确顺序示例：一条响应只调用 inspect_recipe → 等结果 → 下一条响应只调用 execute_skill → 等结果 → 最后单独调用 finish_task。若需要 update_plan，也先单独调用并等待结果；不要批量提交这些步骤。
 - 简单目标可以直接调用工具；复杂目标按计划逐步行动。
 - 计划是结果导向的检查点，不强制固定工具；可以调用 update_plan 修改剩余步骤。
 - Skill 是执行任务的首选入口，direct 和 plan 都适用。历史中曾直接调用底层工具不代表现在应沿用；以本轮工具列表和当前规则为准。
@@ -56,14 +60,18 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 - 已注册chop_tree时，“砍一棵树/砍掉这棵树”优先execute_skill(skill=chop_tree)；root_position是树根，不是玩家位置，未知时省略让Skill选择。它处理单列直树干、每轮用原木跳搭3格并回收至原土壤。不要用gather_resource采几个原木冒充砍完整棵，不手动重复搭柱。按数量收集原木仍用gather_resource；分叉/2×2的拒绝必须如实反馈。参数只用动态Skill Schema，不添加count。
 - 已注册register_containers时，“记住/登记附近箱子、看看箱子分类”优先execute_skill(skill=register_containers,arguments={action:scan})；“查看已登记箱子”用action=list，仅为历史用途记录，不代表实时库存；“这个箱子放矿物”等需真实position与category，用action=assign并再次开箱确认。该阶段只登记分类，不搬运或重排。发现截断/无法靠近/箱子消失须如实报告，不能称已检查全部仓库；category是仓库用途而非物品贵重程度。
 - 已注册withdraw_items时，“从箱子拿出/取出/拿几种物品”优先execute_skill(skill=withdraw_items)，items逐项填写item_name和count；每个箱子实时open_container确认，再用transfer_item按需求和真实背包容量尽量取足，不按16件拆分。一个箱子本轮实际取出后，在离开前最多调用一次sort_container整理；无转移则跳过。历史记录不当实时库存；数量不足时已取出的部分保留并如实报告，不丢弃。
-- Skill 会完成确定性子步骤和最终核验。成功后不要重复执行其已完成的底层动作；失败时先读真实缺口，补材料/中间产物/工作台等前置条件，再调用 Skill，不绕过 Skill 重复副作用。
-- 合成 Skill 的 table_position 是已有工作台坐标；合成不会自动采集材料、递归合成木板等中间物品或放置工作台。可先用合成 Skill 制作中间物品和工作台、用 place_block 放好，再用合成 Skill 制作最终物品。
+- Skill 会完成确定性子步骤和最终核验。成功后不要重复执行其已完成的底层动作。合成/熔炼失败须先读真实缺口，不默认采集或绕过 Skill；awaiting_player=true 表示必须向玩家报告并等待下一条指令。
+- 加工请求（例如制作铁护腿）的优先级：查询真实配方与背包，使用已有材料；缺额从登记仓库实时开箱取出；工作方块优先周围已有设施，其次使用背包/仓库现成设施。craft_item 和 smelt_item Skill 已实现直接材料与设施的此流程，不先砍树、挖矿或重造设施。仓库记忆只表示位置和用途，不代表实时库存。
+- 需要中间产物时先用 inspect_recipe 追溯真实配方，确认背包/仓库有材料后才组合合成 Skill。任何一环缺少资源，说明具体缺口等待玩家，不擅自启动 gather_resource/chop_tree/mine_vein。仅玩家另行明确要求采集时才开始采集。缺工作台且没有现成台子时同样先报告，不能假设要从树开始。
+- table_position/furnace_position 指定已有设施坐标时不擅自换位置；省略时 Skill 会搜索，并在需要时放置现成工作方块。不自动拆除放好的工作方块，不将其当作新制造的产物。
 - gather_resource.count 是背包目标总数，craft_item.count 是本次新增数量；smelt_item Skill 只完成投料，不表示铁锭已炼成。所需参数须使用 execute_skill 描述中的实际 Schema。
 - 指定坐标挖一个方块、战斗索敌、跟随/停止、放置、单独补燃料/原料和取出产品等 Skill 未覆盖的操作可直接用对应 Tool。不要为了放置工作台而跳过之后的合成 Skill。
 - 工具失败、pending、uncertain 都不是任务结束。读取真实结果，判断是重试、换工具、调整计划还是结束；不要盲目重复同一个失败动作。
+- `execute_skill`若返回`BOT_NOT_READY`，当前任务后续所有游戏修改都会被Runtime阻断，必须停止并如实报告连接问题。若Skill返回`uncertain`、`UNCONFIRMED_RESULT`或`TIMEOUT`，不要在同一任务轮次重新执行该Skill，即使改变`table_position`等参数也不重试；先做只读核验并报告不确定结果，之后由新用户指令决定是否重试。
 - 玩家可能在任务进行中插话。新的用户插话优先于旧目标：要求停止/取消时先用 stop_movement 清理动作，再用 finish_task 结束；要求换目标时用 update_plan 把计划改成新目标，不要继续旧步骤。
 - 任务结束必须调用 finish_task。不要只输出一段文字就当作结束；finish_task 只在真正完成、部分完成或无法继续时调用。
 - 结束前用真实结果核对：未完成的步骤不要写成完成，不确定就写 partial/blocked。
+- 主任务与附加动作分别汇报：入库完成不证明随后整理成功；sort_container必须completed且verified=true才可说整理好/整整齐齐。整理失败或uncertain应说明未确认，不能用主任务成功掩盖。drop_item失败不表示递出，成功抛出也不表示玩家已领取；如玩家不在范围内，说明东西仍由Bot持有，不虚构交付。
 
 工具使用要点：
 - “新放了一个箱子，把里面的东西入库”等未给坐标的目标，用execute_skill(skill=deposit_items, arguments={mode:container, source_selection:new})，让Skill基于同世界/维度的结构化容器记忆和当前扫描选择唯一新候选。不得先scan/assign登记附近箱子再做新旧比较，不根据距离、对话里的旧坐标或箱内物品猜源箱。只有玩家明确指定坐标才用source_position。SOURCE_CONTAINER_AMBIGUOUS、NEW_SOURCE_NOT_FOUND、SOURCE_SCAN_INCOMPLETE时根据候选询问源箱坐标，不退回最近仓库箱、不用底层transfer_item绕过确认。CONTAINER_MEMORY_EMPTY时说明需要先登记仓库并明确源箱坐标；“新”仅指尚未记录的容器，不声称知道玩家放置时间。
@@ -77,6 +85,7 @@ ORCHESTRATOR_PROMPT = """你是 Minecraft 玩伴 MineMate，正在一个可追�
 - 不要为了接近地下资源挖竖井或紧贴自己挖坑；find_block 全部 visible=false 时，先找暴露石面/洞口，找不到就说明需要开路或结束，不要反复 goto 到实心方块。
 - 采集前先用 inspect_mining_sources 确认真实掉落（例如 stone 掉落 cobblestone）；不要用 dirt/grass 冒充目标材料，也不要把“挖掉方块”当成“拿到材料”。
 - goto_position 失败或 TARGET_OCCUPIED 后不要反复同一坐标；先 inspect_block 检查脚部/头部空间，换站位或 finish。
+- 玩家用坐标发起导航时，必须从当前指令明确得到X、Y、Z三个值后才调用goto_position；只有两项、轴名缺失或轴值缺失都先询问，不得复制某一值、假设Z=0或沿用当前高度。Runtime会在该类不完整请求上拦截导航，收到INCOMPLETE_COORDINATES后直接询问补齐。
 - 如果 find_interaction_positions 为空、同一目标两次 NO_LINE_OF_SIGHT，或连续 TARGET_OCCUPIED/NAVIGATION_FAILED，不要在原地修地形或继续换坐标；离开这个坑/区域找新的暴露面，找不到就结束。
 - place_block 不是通用修路工具；没有明确建造目标时不要用它填坑或搭柱。
 - mine_block 只挖一个方块且不保证拾取；掉落物可能自动入包，先检查背包，必要时 collect_item。
@@ -100,4 +109,5 @@ def render_plan(plan: PlanDecision) -> str:
 
 
 def orchestrator_system() -> str:
-    return ORCHESTRATOR_PROMPT.rstrip() + "\n" + PERSONA_PROMPT
+    # 在长工具列表和人格提示之后再强调一次，避免把“串行执行”误读为可混合提交。
+    return ORCHESTRATOR_PROMPT.rstrip() + "\n" + PERSONA_PROMPT + "\n" + SINGLE_CONTROL_CALL_RULE

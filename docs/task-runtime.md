@@ -73,7 +73,7 @@ Node 聊天
 每轮模型可以返回 1–8 个工具调用，Executor 顺序执行：
 
 - 参数、注册名、Node Schema、重复 call id 逐项校验；
-- 工具失败不会结束任务，而是把真实 `{success:false,error}` 写入 `role=tool` 历史；
+- 工具失败通常不会结束任务，而是把真实 `{success:false,error}` 写入 `role=tool` 历史；加工 Skill 明确返回 `awaiting_player=true` 时是例外：先记录真实结果，再报告 `missing_items`，结束本轮等待下一条指令，防止擅自继续采集。见[加工物资复用](production-supplies.md)。
 - `pending` 也不会结束，模型可以调用 `get_movement_task` 等查询；
 - `uncertain` 作为不确定结果回填，模型可以查询或调整计划；
 - 相同工具+参数+错误重复超过 `TASK_MAX_SAME_ERROR` 时，不再执行该动作，回填 `REPEATED_FAILURE`；
@@ -111,13 +111,15 @@ Runtime 在读取 Skill 的终态后还会等待 `TaskManager` 的清理收尾�
 
 仅在相应 Skill 已注册时应用规则。不修改 Node 注册表、HTTP 接口、固定聊天指令或 Skill 内部可调用的完整工具目录。旧记忆或模型仍输出原生 `craft_item`/`find_block`/`smelt_item(start)` 时，Runtime 回填 `SKILL_REQUIRED`，不执行游戏操作，也不擅自把 Node 的 `position` 参数转换成 Skill 的 `table_position`。不能因 Skill 失败就自动退回底层重做副作用；应读取真实缺口、补充前置条件后重新选择。
 
-例如“制作一个铁胸甲”：材料和工作台已就绪时调用 `execute_skill(craft_item, {item_name: iron_chestplate, count: 1})`。若工作台只在背包中，可先检查放置位置、用 `place_block` 放好，再调用合成 Skill。若缺材料，模型先按真实配方安排采集或中间物品合成；Skill 本身不会递归准备材料。看到 Node 日志中的底层 `craft_item` 是正常现象，因为 Skill 内部仍必须调用它，判断是否走 Skill 应查看 Python 的 `[Skills] 模型选择` 日志。
+例如“制作一个铁胸甲”：调用 `execute_skill(craft_item, {item_name: iron_chestplate, count: 1})`。Skill 优先使用背包材料，缺额从登记仓库实时取出，工作台优先附近现成的，再使用背包/仓库中的现成工作台安全放置。补料后仍缺材料会报告并等待，不自动安排采集；中间产物仍需按真实配方分步处理。看到 Node 日志中的底层 `craft_item` 是正常现象，因为 Skill 内部仍必须调用它，判断是否走 Skill 应查看 Python 的 `[Skills] 模型选择` 日志。
 
 重启 Python 后，在测试世界检查上述铁胸甲任务，再检查采集木头、找工作台和熔炼粗铁；确认出现对应 Skill 名称/参数。回归具体坐标挖掘、跟随/停止、放置工作台、单独补煤和取出产品。采集、实体搜索和独立熔炉操作仍保留底层能力，语义选择依赖模型遵循提示；自动化路由测试不等于真实模型或 Minecraft 验收。
 
 ## 5. 谁决定任务结束
 
-模型必须调用控制工具：
+通常由模型调用控制工具结束任务；加工 Skill 明确缺料等待时，Runtime 在写回真实结果后直接结束为 blocked，不再调用模型选择其它操作。
+
+控制工具格式：
 
 ```json
 {"name":"finish_task","arguments":{

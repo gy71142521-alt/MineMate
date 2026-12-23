@@ -48,15 +48,19 @@ SUMMARY_PROMPT = """你是 MineMate 的记忆压缩器。把下面这段 Minecra
 
 # 只用于日志分类，避免把供应商返回的未知字符串直接写进日志。
 _SAFE_FINISH_REASONS = {None, "stop", "tool_calls", "length", "content_filter", "function_call"}
+PLAN_INITIAL_TOKENS = 1200
+PLAN_MAX_TOKENS = 2000
 
 
 class LLMError(Exception):
-    def __init__(self, status_code: int, code: str, message: str, *, detail: str | None = None):
+    def __init__(self, status_code: int, code: str, message: str, *, detail: str | None = None,
+                 diagnostics: dict | None = None):
         super().__init__(message)
         self.status_code = status_code
         self.code = code
         self.message = message
         self.detail = detail
+        self.diagnostics = diagnostics
 
 
 class LLMClient:
@@ -106,7 +110,7 @@ class LLMClient:
             raise LLMError(502, "LLM_INVALID_RESPONSE", "模型返回格式无效。") from error
 
     async def plan(self, messages: list[dict], tools: list[dict], *,
-                   system_prompt: str, max_tokens: int = 800) -> dict:
+                   system_prompt: str, max_tokens: int = PLAN_INITIAL_TOKENS) -> dict:
         """Ask the model for a strict JSON plan-direct decision.
 
         No tools are passed to the provider; the planner only sees compact tool
@@ -116,7 +120,7 @@ class LLMClient:
         config = self.settings
         if not config.llm_api_key or not config.llm_model:
             raise LLMError(503, "LLM_NOT_CONFIGURED", "语言模型尚未配置。")
-        budget = max(256, min(2000, int(max_tokens)))
+        budget = max(256, min(PLAN_MAX_TOKENS, int(max_tokens)))
         try:
             context = json.dumps({"conversation": messages, "tools": tools},
                                  ensure_ascii=False, allow_nan=False)
@@ -131,22 +135,36 @@ class LLMClient:
             "response_format": {"type": "json_object"},
             "max_tokens": budget,
         })
+        reason, finish, content = "PLAN_RESPONSE_STRUCTURE", None, None
         try:
             choice = body["choices"][0]
             if not isinstance(choice, dict):
                 raise ValueError("choice must be an object")
-            if choice.get("finish_reason") not in (None, "stop"):
+            message = choice.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            finish = choice.get("finish_reason")
+            reason = "PLAN_OUTPUT_LIMIT" if finish == "length" else "PLAN_FINISH_REASON"
+            if finish not in (None, "stop"):
                 raise ValueError("incomplete plan")
-            content = choice["message"]["content"]
+            reason = "PLAN_CONTENT"
             if not isinstance(content, str) or not 0 < len(content) <= 16000:
                 raise ValueError("invalid plan content")
+            reason = "PLAN_JSON"
             value = json.loads(content)
+            reason = "PLAN_NOT_OBJECT"
             if not isinstance(value, dict):
                 raise ValueError("plan must be an object")
             return value
         except (ValueError, KeyError, IndexError, TypeError) as error:
-            logger.warning("[LLM] 规划响应无效 error=%s", type(error).__name__)
-            raise LLMError(502, "LLM_INVALID_PLAN", "模型规划格式无效。") from error
+            # 只保留程序定义的分类、长度和位置，不写模型原文或供应商异常体。
+            safe_finish = finish if finish is None or isinstance(finish, str) and finish in _SAFE_FINISH_REASONS else "unknown"
+            info = {"reason": reason, "finish_reason": safe_finish,
+                    "max_tokens": budget, "content_length": len(content) if isinstance(content, str) else None}
+            if isinstance(error, json.JSONDecodeError):
+                info.update(line=error.lineno, column=error.colno)
+            logger.warning("[LLM] 规划响应无效 reason=%s finish=%s max_tokens=%d content_length=%s",
+                           reason, info["finish_reason"], budget, info["content_length"])
+            raise LLMError(502, "LLM_INVALID_PLAN", "模型规划格式无效。", detail=reason, diagnostics=info) from error
 
     async def summarize(self, transcript: str, *, max_tokens: int = 800) -> str:
         """Compress a bounded transcript into a resume checkpoint.

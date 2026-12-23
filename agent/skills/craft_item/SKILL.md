@@ -1,6 +1,6 @@
 ---
 name: craft-item
-description: 根据当前版本真实配方和背包材料合成指定物品，自动判断工作台需求、搜索与接近工作台，核验真实新增产物；不自动采集或递归合成材料。
+description: 根据真实配方优先使用背包和登记仓库材料，复用附近或背包仓库的工作台，核验新增产物；缺料等待玩家，不自动采集。
 ---
 
 # craft_item
@@ -20,7 +20,7 @@ description: 根据当前版本真实配方和背包材料合成指定物品，�
 | search_radius | 默认 16，整数 1～16，从任务起点搜索工作台的三维半径 |
 | table_position | 可选，工作台整数坐标对象 {x,y,z}；指定后只检查此工作台，仍须在搜索范围内 |
 
-Bot 须已连接、出生、存活且背包可读，提交玩家须符合 OWNER_USERNAME。合成材料必须已经在 Bot 背包内。需要工作台时，范围内必须有可达、可见的真实工作台；背包里有工作台物品不等于已经放置。
+Bot 须已连接、出生、存活且背包可读，提交玩家须符合 OWNER_USERNAME。优先使用背包材料，不足时通过同世界/维度的登记仓库实时取缺额。工作台优先附近可达的已有方块；没有时，从背包或仓库拿取一个，在附近安全空位放置并复查。未登记仓库不猜测箱子位置。
 
 `count` 表示本次新增量：背包已有 1 个工作台，再请求 1 个，应最终至少有 2 个。请求 5 个木板可能按两批实际得到 8 个，不虚报精确数量。
 
@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-craft-skill.p
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-craft-skill.ps1 -Player Steve -ItemName iron_helmet -Count 1
 ```
 
-`resolve_resource` → 快照 → `inspect_recipe` → `find_block(crafting_table)` → 近处直接 `inspect_block`；远处调用 `find_interaction_positions` → `goto_position` / `get_movement_task` → `inspect_block` 复查工作台/距离/视线 → 重新查询配方与材料 → `craft_item(position=工作台)` → 背包增量核验。Skill 自动判断台子需求，不需要在自然语言里补“使用工作台”。当前自然语言尚未自动选择 Skill，请用脚本测试。
+`resolve_resource` → 快照 → `inspect_recipe` → 必要时复用出库流程补足材料 → `find_block(crafting_table)` → 接近/检查已有台子，或从背包/仓库取台子后 `inspect_placement/place_block` → 重新查询配方与材料 → `craft_item(position=工作台)` → 背包增量核验。自然语言走已注册的 `execute_skill`，不需要补“使用工作台”。
 
 准备 2 个橡木原木，测试整批产量（期望新增 5，通常实际新增 8）：
 
@@ -61,8 +61,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-craft-skill.p
 ## 结果与边界
 
 - 脚本显示 stage、背包数量、实际增量和调用数，结束输出完整结果与账本。data 包含初始/当前数量、requested_increase、actual_increase、配方、材料缺口、工作台位置/尝试和 tool_result。
-- 材料不足返回 MATERIALS_MISSING，data.material_shortages 给出最多 4 种候选配方的缺口（候选之间是替代关系，不能相加）；配方查询经过截断时标记 recipes_truncated。没有配方为 NO_RECIPE。
-- 无工作台为 WORKBENCH_NOT_FOUND；不可达、被拆除或不可见为 WORKBENCH_UNREACHABLE_OR_CHANGED。每次最多考虑 8 个台子，每个台子最多 3 个站位，使用 arrival_range=0 精确进入选定脚部方块，单次导航等待 75 秒；没有自动放台子。
+- 材料不足返回 MATERIALS_MISSING；`missing_items` 是本次所选配方在补料后的真实缺口，`awaiting_player=true` 让自然语言运行时报告并结束本轮等待。`material_shortages` 给出最多 4 种备选缺口，备选之间不能相加；查询截断标记 recipes_truncated。没有配方为 NO_RECIPE。
+- 无工作台且背包/仓库也没有时返回 WORKBENCH_NOT_FOUND 并等待；已有台不可达、被拆除或不可见为 WORKBENCH_UNREACHABLE_OR_CHANGED。最多考虑 8 个台子，每个最多 3 个站位，使用 arrival_range=0，导航等待 75 秒。现成台子最多试 8 个放置空位，不破坏方块、不自动回收工作台；明确指定坐标时不替换。
 - 失败时查看 data.workbench_check 和终端的“工作台最后检查”：包含实际交互距离（最大 4.5）、Bot/工作台坐标、实际方块名、visible 和 reason。OUT_OF_RANGE 为距离不足、BLOCK_CHANGED 为方块变化、NO_LINE_OF_SIGHT 为视线不通；不是单靠总错误码判断地形有问题。
 - 全流程共用原执行器/租约/取消/超时和幂等回执，只提交一次合成工具。结果不确定时不重发合成。已消耗材料不会回滚。
 - 不采集材料、不递归制作中间产物、不学习配方，不开发全局 Planning；例如背包只有原木却请求工作台，仍先返回缺木板，需要你先调用木板合成。

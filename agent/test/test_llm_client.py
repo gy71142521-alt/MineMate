@@ -101,6 +101,37 @@ class LLMClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["messages"][0]["content"], "planner")
         self.assertNotIn("tools", payload)
 
+    async def test_plan_failure_diagnostics_do_not_expose_model_content(self):
+        examples = [(completion('{"secret":"unit-test-secret"}', "length"), "PLAN_OUTPUT_LIMIT"),
+                    (completion("unit-test-secret invalid JSON"), "PLAN_JSON"),
+                    (completion("[]"), "PLAN_NOT_OBJECT"),
+                    (completion(None), "PLAN_CONTENT"),
+                    ({}, "PLAN_RESPONSE_STRUCTURE"),
+                    (completion("{}", {"private": "unit-test-secret"}), "PLAN_FINISH_REASON")]
+        for response, reason in examples:
+            client = LLMClient(llm_settings(), httpx.MockTransport(lambda _, data=response: httpx.Response(200, json=data)))
+            with self.subTest(reason=reason), self.assertLogs("minemate.llm", level="WARNING") as logs:
+                with self.assertRaises(LLMError) as error:
+                    await client.plan([], [], system_prompt="planner")
+                self.assertEqual(error.exception.code, "LLM_INVALID_PLAN")
+                self.assertEqual(error.exception.diagnostics["reason"], reason)
+                self.assertEqual(error.exception.diagnostics["max_tokens"], 1200)
+                self.assertNotIn("unit-test-secret", json.dumps(error.exception.diagnostics))
+                self.assertNotIn("unit-test-secret", "\n".join(logs.output))
+                if reason == "PLAN_JSON":
+                    self.assertIn("line", error.exception.diagnostics)
+                if reason == "PLAN_OUTPUT_LIMIT":
+                    self.assertGreater(error.exception.diagnostics["content_length"], 0)
+
+    async def test_plan_budget_is_bounded_and_response_remains_json_only(self):
+        for requested, expected in ((1, 256), (1200, 1200), (9999, 2000)):
+            def respond(request):
+                payload = json.loads(request.content)
+                self.assertEqual(payload["max_tokens"], expected)
+                self.assertNotIn("tools", payload)
+                return httpx.Response(200, json=completion('{"mode":"direct"}'))
+            await LLMClient(llm_settings(), httpx.MockTransport(respond)).plan([], [], system_prompt="planner", max_tokens=requested)
+
     async def test_invalid_plan_response_is_rejected(self):
         with self.assertRaises(LLMError) as error:
             await LLMClient(llm_settings(), httpx.MockTransport(

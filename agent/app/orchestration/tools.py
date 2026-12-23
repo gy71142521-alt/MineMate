@@ -11,6 +11,12 @@ import json
 
 from .models import UpdatePlanArgs
 
+SINGLE_CONTROL_CALL_RULE = (
+    "execute_skill、update_plan、finish_task 每次必须单独调用："
+    "该条响应的 tool_calls 数组只能包含这一项，不能与其他工具或另一个 Skill 混用；"
+    "等待本次结果返回后，下一条响应再调用下一项。"
+)
+
 
 def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -> tuple[list[dict], dict[str, str]]:
     """构建模型可见视图；完整 Node 目录继续供 Skill/HTTP 执行使用。
@@ -70,7 +76,7 @@ FINISH_TOOL = {
     "type": "function",
     "function": {
         "name": "finish_task",
-        "description": "结束当前任务。只有真正完成、部分完成或无法继续时才调用；不要用一段普通文字代替结束。summary 是给玩家的自然聊天，不要写坐标、材料清单或系统状态。",
+        "description": SINGLE_CONTROL_CALL_RULE + "结束当前任务。只有真正完成、部分完成或无法继续时才调用；不要用一段普通文字代替结束。summary 是给玩家的自然聊天，不要写坐标、材料清单或系统状态。",
         "parameters": {
             "type": "object",
             "properties": {
@@ -89,7 +95,7 @@ UPDATE_PLAN_TOOL = {
     "type": "function",
     "function": {
         "name": "update_plan",
-        "description": "根据真实结果修改剩余计划；步骤是结果目标，不是固定工具调用。",
+        "description": SINGLE_CONTROL_CALL_RULE + "根据真实结果修改剩余计划；步骤是结果目标，不是固定工具调用。",
         "parameters": UpdatePlanArgs.model_json_schema(),
     },
 }
@@ -111,7 +117,7 @@ def execute_skill_tool(skill_definitions: list[dict]) -> dict:
         "type": "function",
         "function": {
             "name": "execute_skill",
-            "description": "优先入口：搜索、采集、砍树、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。缺材料或设施时按真实结果补前置步骤，再调用 Skill；不要绕回同名 Node 工具。可用 Skill：" + details,
+            "description": SINGLE_CONTROL_CALL_RULE + "优先入口：搜索、采集、砍树、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。缺材料或设施时按真实结果补前置步骤，再调用 Skill；不要绕回同名 Node 工具。可用 Skill：" + details,
             "parameters": {
                 "type": "object",
                 "properties": {

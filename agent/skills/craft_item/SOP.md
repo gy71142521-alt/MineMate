@@ -11,8 +11,9 @@
 
 1. `inspect_recipe(item_name,count,max_results=16)` 使用 Node 当前版本配方，Python 不维护材料表。
 2. 检查结构、输出、操作数、材料缺口及 delta 中的目标净增量；不能把同时消耗目标物品的毛产量当成新增量。
-3. 没有配方返回 NO_RECIPE；材料不足返回 MATERIALS_MISSING 和最多 4 种备选缺口；配方不支持新增量时返回 UNSUPPORTED_RECIPE。此时不调用移动或合成。
-4. 可行配方优先选择无需工作台的一种。只用背包合成则跳过设施步骤。
+3. 没有配方返回 NO_RECIPE；配方不支持新增量返回 UNSUPPORTED_RECIPE。没有背包可行配方时，从缺口最少的备选出发，通过共用出库程序只取缺额，并重新读配方；不为多个替代配方重复取料。
+4. 仓库位置来自相同世界/维度的 ContainerStore；库存以实时开箱为准。保留同一租约、预算和取消，每个取料阶段使用独立 operation_id 前缀。不足保留已取材料，返回 MATERIALS_MISSING、missing_items、awaiting_player；不得自动采集。
+5. 可行配方优先选择无需工作台的一种。只用背包合成则跳过设施步骤。
 
 ## 3. 查找和接近工作台
 
@@ -22,6 +23,7 @@
 4. 需要靠近时调用 `find_interaction_positions(radius=3,max_results=6)`，最多尝试 3 个站位。候选站位限制在起点半径加 3 格内，不表示路径一定可达。
 5. `goto_position(wait_seconds=0,arrival_range=0)` 要求进入选定脚部方块，避免默认两格到达误差叠加到交互距离。pending 只通过原 taskId 的 `get_movement_task` 有界等待，最多 75 秒。不重复启动相同导航。
 6. 到达后重新确认同一台子的名称、实际距离和视线；确定性导航失败可以换站位/台子，未知结果、取消、断线立即结束。最后一次检查保存在 workbench_check，失败时终端打印原因、距离、方块名和坐标，避免只看到汇总错误码。
+7. 未指定坐标且没有可用台子时，检查背包中的工作台，再复用出库取现成工作台。`inspect_placement` 最多检查 8 个近处空位，首次可行时 `place_block` 一次，再 `inspect_block` 核验；不挖掘、不铺路、不重造台子。无现成台子则报告缺口等待。
 
 ## 4. 合成前复查与一次提交
 

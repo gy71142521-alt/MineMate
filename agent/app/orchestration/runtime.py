@@ -30,8 +30,9 @@ from ..tool_loop import (
 from .models import FinishArgs, PlanDecision, UpdatePlanArgs
 from .checks import Access, Evidence, point, record_step
 from .planner import Planner
+from .coordinate_guard import incomplete_coordinate_navigation
 from .prompts import orchestrator_system, render_plan
-from .tools import CONTROL_TOOL_NAMES, FINISH_TOOL, UPDATE_PLAN_TOOL, execute_skill_tool, skill_first_toolset
+from .tools import CONTROL_TOOL_NAMES, FINISH_TOOL, UPDATE_PLAN_TOOL, SINGLE_CONTROL_CALL_RULE, execute_skill_tool, skill_first_toolset
 from skills import SkillManager, SkillRequest
 
 logger = logging.getLogger("minemate.orchestration")
@@ -72,6 +73,9 @@ class RuntimeState:
     request_id: str | None = None
     skill_execution_id: str | None = None
     preferred_skills: dict[str, str] = field(default_factory=dict)
+    bot_unavailable: bool = False
+    mutating_tools: set[str] = field(default_factory=set)
+    blocked_skills: dict[str, str] = field(default_factory=dict)
 
 
 class AgentRuntime:
@@ -105,6 +109,8 @@ class AgentRuntime:
                     generation = state.node_context["generation"]
                 else:
                     catalog, generation = await self.client.catalog()
+                state.mutating_tools = {name for name, definition in catalog.items()
+                                        if definition.get("mutates", True) is True}
                 if request.generation is not None and request.generation != generation:
                     raise LLMError(409, "STALE_TASK", "这条消息已被停止或新的移动任务替换。")
                 self._active[player_key] = generation
@@ -264,7 +270,8 @@ class AgentRuntime:
             control = [item for item in parsed if item[1] in CONTROL_TOOL_NAMES]
             if control:
                 if len(parsed) != 1:
-                    await self._invalid(state, messages, "finish_task/update_plan 必须单独调用")
+                    # 不拆分、不执行混合批次，以免意外提交依赖尚未满足的副作用。
+                    await self._invalid(state, messages, SINGLE_CONTROL_CALL_RULE + "本批次未执行任何调用，请仅重发下一项。")
                     continue
                 call, name, arguments, _ = parsed[0]
                 if name == "finish_task":
@@ -273,8 +280,10 @@ class AgentRuntime:
                         return result
                     continue
                 if name == "execute_skill":
-                    await self._execute_skill(request, state, messages, memory_turn, call, arguments)
+                    waiting = await self._execute_skill(request, state, messages, memory_turn, call, arguments)
                     self._append_hints(state, messages)
+                    if waiting:
+                        return await self._fallback(request, state, memory_turn, "awaiting_materials", summary=waiting)
                     continue
                 updated = await self._update_plan(request, state, messages, memory_turn, call, arguments)
                 if not updated:
@@ -284,6 +293,7 @@ class AgentRuntime:
             payload = [item[0].model_dump() for item in parsed]
             await self._record_assistant(memory_turn, None, payload)
             messages.append({"role": "assistant", "content": None, "tool_calls": payload})
+            outcome_notes = []
             for call, name, arguments, fingerprint in parsed:
                 result = await self._execute_one(
                     request, state, name, arguments, fingerprint, generation)
@@ -300,9 +310,34 @@ class AgentRuntime:
                 if state.plan:
                     state.route_history.append({"tool": name, "status": (result.get("data") or {}).get("status"),
                                                 "error": (result.get("error") or {}).get("code")})
+                note = self._outcome_note(name, result)
+                if note:
+                    outcome_notes.append(note)
             if state.plan:
                 await self._checkpoint(state, memory_turn)
             self._append_hints(state, messages)
+            # 整批tool result写回后再提示，保持OpenAI工具消息配对完整。
+            if outcome_notes:
+                messages.append({"role": "user", "content": "[编排器结果核验] " + " ".join(dict.fromkeys(outcome_notes))})
+            if state.tool_failure_nudge_pending:
+                names = "、".join(state.tool_failure_nudge_pending)
+                state.tool_failure_nudge_pending.clear()
+                messages.append({
+                    "role": "user",
+                    "content": f"[编排器提示] {names} 已经多次失败。先查实际掉落/背包/站位，不要继续重复；无法确认就结束。",
+                })
+            if state.navigation_nudge_pending:
+                messages.append({
+                    "role": "user",
+                    "content": "[编排器提示] 导航连续失败。不要反复去同一个实心/不可达位置；先用 inspect_block 检查脚部和头部，换站位或结束。",
+                })
+                state.navigation_nudge_pending = False
+            if state.error_nudge_pending:
+                messages.append({
+                    "role": "user",
+                    "content": "[编排器提示] 连续失败次数较多。请根据错误改变参数/工具或调用 update_plan，仍无法继续则 finish_task。",
+                })
+                state.error_nudge_pending = False
             if state.error_nudged and state.consecutive_errors >= self.settings.task_max_consecutive_errors * 2:
                 return await self._fallback(request, state, memory_turn, "error_limit")
             if state.invalid_outputs >= 4:
@@ -417,6 +452,11 @@ class AgentRuntime:
         if state.tool_calls >= self.settings.task_max_tool_calls:
             return self._failure(name, "CALL_LIMIT", "本次任务的工具调用次数已达到上限。")
         state.tool_calls += 1
+        if state.bot_unavailable and name in state.mutating_tools:
+            return self._failure(name, "BOT_NOT_READY", "当前任务已确认Bot未连接，未执行后续游戏修改；请结束本轮并等待重新连接后再试。")
+        if name == "goto_position" and incomplete_coordinate_navigation(request.message):
+            logger.info("[Runtime] 坐标导航前置校验拒绝 tool=goto_position reason=INCOMPLETE_COORDINATES")
+            return self._failure(name, "INCOMPLETE_COORDINATES", "坐标导航必须提供完整的X、Y、Z三个坐标；当前指令信息不足，未启动移动。请先询问玩家补齐坐标。")
         if any(n >= 5 for n in state.tool_failures.values()) or state.evidence.idle >= 10:
             return self._failure(name, "NO_PROGRESS", "本批次已达到失败或无进展上限，停止执行。")
         reason = state.access.reject(name, arguments)
@@ -467,7 +507,7 @@ class AgentRuntime:
 
     async def _execute_skill(self, request: MessageRequest, state: RuntimeState,
                              messages: list[dict], memory_turn: MemoryTurn | None,
-                             call: ToolCall, arguments: dict) -> None:
+                             call: ToolCall, arguments: dict) -> str | None:
         """Dispatch a model-selected Skill through the existing SkillManager."""
         payload = [call.model_dump()]
         await self._record_assistant(memory_turn, None, payload)
@@ -476,6 +516,7 @@ class AgentRuntime:
         if not budget_exhausted:
             # 一次 Skill 选择只消耗一个外层名额；失败尝试同样计数。
             state.tool_calls += 1
+        skill_name = arguments.get("skill")
         if budget_exhausted:
             result = self._failure("execute_skill", "CALL_LIMIT", "本轮工具和 Skill 调用次数已达到上限。")
         elif fingerprint in state.access.abandoned_skills:
@@ -485,6 +526,12 @@ class AgentRuntime:
         elif any(key[:2] == ("execute_skill", fingerprint) and count >= self.settings.task_max_same_error
                  for key, count in state.error_counts.items()):
             result = self._failure("execute_skill", "REPEATED_FAILURE", "请改变方案或如实结束。")
+        elif state.bot_unavailable:
+            result = self._failure("execute_skill", "BOT_NOT_READY", "当前任务已确认Bot未连接，未重新启动游戏Skill。请结束本轮并等待重新连接后再试。")
+        elif skill_name in state.blocked_skills:
+            previous = state.blocked_skills[skill_name]
+            result = self._failure("execute_skill", "UNCERTAIN_SKILL_RETRY_BLOCKED",
+                f"Skill {skill_name} 之前返回 {previous}，本轮已阻止重复执行以避免重复副作用。请先核对只读状态并向玩家报告；需要重试时开始新的指令轮次。")
         elif self.skill_manager is None:
             result = self._failure("execute_skill", "SKILLS_NOT_CONFIGURED", "Skill 系统尚未就绪。")
         else:
@@ -571,6 +618,33 @@ class AgentRuntime:
                                         "item": details.get("item_name"), "error": (result.get("error") or {}).get("code"),
                                         "verified": (data.get("verification") or {}).get("verified") is True})
             await self._checkpoint(state, memory_turn)
+        envelope = result.get("data") or {}
+        details = envelope.get("data") or {}
+        if (arguments.get("skill") in {"craft_item", "smelt_item"}
+                and envelope.get("status") == "failed" and details.get("awaiting_player") is True):
+            missing = details.get("missing_items") or []
+            names = [f"{item['name']} × {item['missing']}" for item in missing[:8]
+                     if isinstance(item, dict) and isinstance(item.get("name"), str)
+                     and type(item.get("missing")) is int and item["missing"] > 0]
+            shortage = "、".join(names) or "所需材料或工作方块"
+            note = "已取出的材料留在背包里。" if details.get("supplied_items") else ""
+            if details.get("input_submitted_count", 0):
+                note = "已有部分原料投入熔炉，没有撤回。"
+            return f"这次检查后还缺：{shortage}。{note}我先停下来，等你补充材料或告诉我下一步怎么做。"
+        return None
+
+    @staticmethod
+    def _outcome_note(name: str, result: dict) -> str | None:
+        data = result.get("data") if isinstance(result.get("data"), dict) else {}
+        confirmed = result.get("success") is True and data.get("status") == "completed"
+        if name == "sort_container" and not (confirmed and data.get("verified") is True):
+            return "sort_container未确认整理完成，不能声称箱子已经整理好或整整齐齐。主任务若已核验完成可如实汇报，但须区分附加整理的失败或未确认。"
+        if name == "drop_item":
+            if not confirmed or not isinstance(data.get("dropped"), (int, float)) or data["dropped"] <= 0:
+                return "drop_item未确认抛出物品，不能声称已经丢出、递交或玩家已收到；读取背包实际状态后汇报。"
+            if data.get("deliveryConfirmed") is not True:
+                return "drop_item只确认抛出，不证明玩家已拾取或收到，回复必须区分。"
+        return None
 
     async def _observe(self, state: RuntimeState, result: dict,
                        name: str, fingerprint: str) -> None:
@@ -589,6 +663,12 @@ class AgentRuntime:
             if status == "uncertain" or code in {"TOOL_API_TIMEOUT", "TIMEOUT", "UNCONFIRMED_REQUEST",
                                                   "NODE_UNAVAILABLE", "INVALID_TOOL_RESPONSE", "EXECUTION_FAILED"}:
                 state.uncertain.add(fingerprint)
+            if code == "BOT_NOT_READY":
+                state.bot_unavailable = True
+            if name == "execute_skill":
+                skill_name = data.get("skill")
+                if isinstance(skill_name, str) and (status == "uncertain" or code in {"TIMEOUT", "UNCONFIRMED_RESULT"}):
+                    state.blocked_skills[skill_name] = code if code != "TOOL_FAILED" else str(status)
             if name == "goto_position" and code in ("NAVIGATION_FAILED", "TARGET_OCCUPIED"):
                 state.navigation_failures += 1
                 if state.navigation_failures >= 3 and not state.navigation_nudged:
@@ -748,6 +828,7 @@ class AgentRuntime:
         reply = redact(humanize_reply(reply), self.settings.llm_api_key) or "这次先到这儿。"
         await self._record_assistant(memory_turn, reply, [])
         await self._end_memory(memory_turn, "timeout" if reason == "timeout" else "limit")
+        await self._end_memory(memory_turn, "blocked" if reason in {"awaiting_materials", "error_limit", "invalid_limit", "navigation_limit", "tool_failure_limit"} else "timeout" if reason == "timeout" else "limit")
         logger.warning("[Runtime] 兜底结束 reason=%s steps=%d tools=%d errors=%d",
                        reason, state.llm_steps, state.tool_calls, state.consecutive_errors)
         return {"intent": "conversation", "arguments": {}, "reply": reply}
