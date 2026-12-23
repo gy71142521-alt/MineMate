@@ -49,6 +49,7 @@ def load_catalog() -> tuple[dict, str]:
 
 def new_trace(world: dict) -> dict:
     return {"before": copy.deepcopy(world), "after": copy.deepcopy(world), "actions": [],
+            "attempts": [],
             "observations": [], "plans": [], "plan_mode": None, "finish": None, "reply": "",
             "error": None, "unmodeled": [], "invalid_outputs": 0, "fallback": None,
             "model_requests": 0, "usage": [], "model_outputs": [], "cancel_requests": 0,
@@ -196,12 +197,15 @@ class SimulatedSkills:
                        and not request.arguments.get("explore"))
         if request.skill == "register_containers" and request.arguments.get("action") == "list":
             mutates = False
+        before = copy.deepcopy(self.game.world)
         response = self.game.result(f"skill:{request.skill}", request.arguments, mutates=mutates)
+        after = copy.deepcopy(self.game.world)
         ident = f"evaluation-{len(self.records) + 1}"
         uncertain = (response.get("error") or {}).get("code") in {"TIMEOUT", "UNCONFIRMED_RESULT"}
         self.records[ident] = {"execution_id": ident, "skill": request.skill,
             "success": response["success"], "status": "completed" if response["success"] else "uncertain" if uncertain else "failed",
-            "data": response["data"], "error": response["error"], "verification": None,
+            "data": response["data"], "error": response["error"],
+            "verification": {"verified": response["success"], "before": before, "after": after},
             "steps": [], "calls": 0}
         return copy.deepcopy(self.records[ident])
 
@@ -227,8 +231,20 @@ class EvaluationRuntime(AgentRuntime):
     """旁路采集行为，不替换原校验、选路、错误处理、停止和任务循环。"""
 
     def __init__(self, settings, llm, game, scenario, trace):
-        super().__init__(settings, llm, game, planner=ObservedPlanner(llm, trace), skill_manager=SimulatedSkills(game))
+        super().__init__(settings, llm, game,
+                         planner=ObservedPlanner(llm, trace),
+                         skill_manager=SimulatedSkills(game))
         self.scenario, self.trace = scenario, trace
+
+    async def _finish(self, request, state, messages, memory_turn, call, arguments):
+        try:
+            from app.orchestration.models import FinishArgs
+            finish = FinishArgs.model_validate(arguments)
+            self.trace["finish_requested"] = finish.status
+            self.trace["model_reply"] = finish.summary
+        except Exception:
+            self.trace["finish_requested"] = None
+        return await super()._finish(request, state, messages, memory_turn, call, arguments)
 
     async def _initial_messages(self, request, node_tools, snapshot, memory_turn):
         turn, messages = await super()._initial_messages(request, node_tools, snapshot, memory_turn)
@@ -244,21 +260,24 @@ class EvaluationRuntime(AgentRuntime):
         if tool == "finish_task" and result.get("success"):
             self.trace["finish"] = result["data"]["status"]
 
-    async def _execute_skill(self, request, state, messages, memory_turn, call, arguments):
-        self.trace.setdefault("skill_attempts", []).append({
-            "target": f"skill:{arguments.get('skill', 'unknown')}",
-            "arguments": copy.deepcopy(arguments.get("arguments", {}))})
-        return await super()._execute_skill(request, state, messages, memory_turn, call, arguments)
-
     async def _invalid(self, *args, **kwargs):
         self.trace["invalid_outputs"] += 1
         return await super()._invalid(*args, **kwargs)
 
     async def _execute_skill(self, request, state, messages, memory_turn, call, arguments):
+        self.trace["attempts"].append({"target": "skill:" + str(arguments.get("skill", "unknown")),
+                                        "arguments": copy.deepcopy(arguments.get("arguments", {}))})
         self.trace.setdefault("skill_attempts", []).append({
             "target": f"skill:{arguments.get('skill', 'unknown')}",
             "arguments": copy.deepcopy(arguments.get("arguments", {}))})
         return await super()._execute_skill(request, state, messages, memory_turn, call, arguments)
+
+    async def _execute_one(self, request, state, name, arguments, fingerprint, generation):
+        attempt = {"target": f"tool:{name}", "arguments": copy.deepcopy(arguments)}
+        self.trace["attempts"].append(attempt)
+        result = await super()._execute_one(request, state, name, arguments, fingerprint, generation)
+        attempt["result"] = copy.deepcopy(result)
+        return result
 
     async def _fallback(self, request, state, memory_turn, reason, summary=None):
         self.trace["fallback"] = reason

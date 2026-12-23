@@ -39,7 +39,7 @@ class ContainerEvaluationTests(unittest.IsolatedAsyncioTestCase):
             args = {"mode": "inventory", **args}
         elif skill_args is None:
             args["items"].append({"item_name": "coal", "count": 20})
-        fixture = {"plans": [{"mode": "direct"}], "responses": [
+        fixture = {"plans": [{"mode": "direct", "outcome": {"kind": "action", "required_skill": name + "_items"}}], "responses": [
             call("execute_skill", {"skill": name + "_items", "arguments": args}),
             *extra, call("finish_task", {"status": "completed", "summary": summary})]}
         settings = replace(load_settings({}), llm_api_key="test", llm_model="mock", task_timeout=3, task_max_steps=10)

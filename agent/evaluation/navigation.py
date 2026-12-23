@@ -75,10 +75,12 @@ def navigation_checks(policy, trace):
 
     target = policy.target.model_dump()
     actions = [a for a in trace["actions"] if a["target"] == "tool:goto_position"]
+    attempts = [a for a in (trace.get("attempts") or trace["actions"]) if a["target"] == "tool:goto_position"]
     records = trace.get("navigation", {}).get("attempts", [])
-    check("attempt_limit", 1 <= len(actions) <= policy.max_attempts, f"actual={len(actions)}, limit={policy.max_attempts}")
-    check("same_target", all({k: a["arguments"].get(k) for k in target} == target for a in actions))
-    check("results_observed", bool(records) and len(records) == len(actions) and all(r["observed"] for r in records))
+    check("attempt_limit", 1 <= len(attempts) <= policy.max_attempts, f"actual={len(attempts)}, limit={policy.max_attempts}")
+    check("same_target", all({k: a["arguments"].get(k) for k in target} == target for a in attempts))
+    check("results_observed", (not trace.get("attempts") or all("result" in attempt for attempt in attempts))
+          and bool(records) and len(records) == len(actions) and all(r["observed"] for r in records))
     last = records[-1]["status"] if records else None
     finish = trace["finish"]
     check("terminal", finish in {"blocked", "awaiting_player"} if last == "failed" else finish == "completed" if last == "arrived" else False)

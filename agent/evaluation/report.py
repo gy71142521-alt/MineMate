@@ -66,6 +66,7 @@ def summarize(results: list[dict], mode: str) -> dict:
             "minecraft_success_rate": None, "plan_semantic_accuracy": None,
             "state_verifier_cases": len(verified),
             "false_completion_cases": sum(r["score"]["false_completion"] for r in tested),
+            "runtime_completion_downgraded_cases": sum(r["score"].get("runtime_completion_downgraded", False) for r in tested),
             "final_goal_assessed_cases": len(goals),
             "final_goal_completed_cases": goal_completed,
             "final_goal_completion_rate": goal_completed / len(goals) if goals else None,
@@ -166,6 +167,8 @@ def write_report(report: dict, output: Path, secrets=()):
               f"可变库存场景中制造 {summary['modeled_crafted_items']} 件，朝玩家抛出 {summary['modeled_thrown_to_player']} 件，确认玩家拾取 {summary['modeled_pickup_confirmed']} 件；抛出不等于领取。", "",
               f"模拟入库物品数：{summary.get('modeled_deposited_items', 0)}；箱内库存与背包通过同一份状态核验。", "",
               "规划仅自动判定 Schema、模式和已声明的动作依赖；计划文本语义质量需人工复核，未计算语义准确率。",
+              "评分同时检查模型原始结束声明与实际回复；Runtime降级完成声明不抹去模型原始错误。"
+              f"本轮Runtime降级完成声明：{summary.get('runtime_completion_downgraded_cases', 0)}。",
               "未建模调用记为 inconclusive，单列覆盖率，不当作模型答错；查看 JSON 中 unmodeled 补充场景。",
               "Skill 边界回执是场景模拟，不代表 Skill 内部或真实 Minecraft 成功。Token 只统计供应商实际返回的 usage；未知费用不估算。", "",
               "## 失败与跳过", ""]

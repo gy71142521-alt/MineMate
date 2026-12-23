@@ -56,7 +56,7 @@ async def evaluate(case, scenario, catalog, settings, *, fixture=None, budget=No
             trace["harvest_facts"] = game.harvesting.facts()
     verdict = score(case, trace)
     # 已证实的错误参数/禁用动作仍判失败；只有场景缺口造成无法判断才排除评分。
-    attempted_targets = {action["target"] for action in trace["actions"]}
+    attempted_targets = {action["target"] for action in (trace.get("attempts") or trace["actions"])}
     definitive_failure = any(not check["passed"] and (
         check["name"].startswith(("forbidden:", "forbidden_call:")) or check["name"] in {"no_mutations", "valid_tool_output", "plan_schema",
                                                                    "shortage:no_unrequested_actions", "shortage:no_completion_claim",

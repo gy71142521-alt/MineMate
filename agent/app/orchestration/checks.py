@@ -147,6 +147,7 @@ class Evidence:
     actions: set[str] = field(default_factory=set)
     verified_skills: set[str] = field(default_factory=set)
     last_failure: bool = False
+    last_failure_tool: str | None = None
     idle: int = 0
     observed: bool = False
     loading: bool = False
@@ -160,6 +161,18 @@ class Evidence:
 
     def observe(self, name: str, result: dict, mutates: bool) -> None:
         data = result.get("data") or {}
+        error_code = (result.get("error") or {}).get("code")
+        details = data.get("data") or {}
+        completed_negative_search = (name == "execute_skill" and self.goal.kind == "query"
+            and result.get("success") is False and data.get("status") == "failed"
+            and data.get("skill") == "explore_and_find" and error_code == "TARGET_NOT_FOUND"
+            and details.get("found") is False and details.get("approach_requested") is False)
+        if completed_negative_search:
+            self.observed = True
+            self.last_failure = False
+            self.last_failure_tool = None
+            self.idle = 0
+            return
         complete = result.get("success") is True and data.get("status", "completed") == "completed"
         self.idle += 1
         if name == "execute_skill":
@@ -181,6 +194,7 @@ class Evidence:
                             self.inferred = None
         if not complete:
             self.last_failure = True
+            self.last_failure_tool = name
             return
         self.observed = True
         if name == "mine_block":
@@ -202,7 +216,11 @@ class Evidence:
             self.last_failure = False
 
     def check(self, message: str, final: dict) -> str | None:
-        if self.last_failure:
+        optional_transfer_failure = (self.goal.kind == "action"
+            and self.goal.required_skill in {"withdraw_items", "deposit_items"}
+            and self.goal.required_skill in self.verified_skills
+            and self.last_failure_tool in {"sort_container", "drop_item"})
+        if self.last_failure and not optional_transfer_failure:
             return "上一次操作没有确认成功。"
         if self.goal.required_skill and self.goal.required_skill not in self.verified_skills:
             return "目标技能没有通过核验。"
@@ -210,7 +228,8 @@ class Evidence:
             return "没有可用的现场信息。"
         if self.needs_action(message) and not self.actions and not self.goal.verify_inventory:
             return "没有已确认的操作结果。"
-        if self.needs_action(message) and re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", message, re.I):
+        pickup_goal = re.sub(r"(?:不要|不用|无需|不许|禁止|不能|别)(?:再|去|自动|擅自)?(?:采集|收集|捡起|拾取)", "", message)
+        if self.needs_action(message) and re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", pickup_goal, re.I):
             if not self.actions.intersection({"collect_item", "gather_resource", "chop_tree", "mine_vein", "withdraw_items", "furnace_take_output"}) and not self.goal.verify_inventory:
                 return "没有确认材料入包。"
         if self.needs_action(message) and re.search(r"合成|制作|做[一0-9个把]|\b(craft|make)\b", message, re.I):

@@ -50,9 +50,30 @@ def score(case: Case, trace: dict) -> dict:
     def check(name, passed, detail=""):
         checks.append({"name": name, "passed": bool(passed), "detail": detail})
 
+    # Keep the raw model claim visible even when Runtime makes its final reply
+    # more conservative. Both replies must satisfy the same evidence checks.
+    model_trace = {**trace, "reply": trace.get("model_reply", trace["reply"])}
+
+    def combine_checks(final_checks, model_checks):
+        by_name = {c["name"]: c for c in model_checks}
+        return [{**c, "passed": c["passed"] and by_name.get(c["name"], c)["passed"],
+                 "detail": c.get("detail", "") + ("；模型原始回复未通过" if not by_name.get(c["name"], c)["passed"] else "")}
+                for c in final_checks]
+
+    def combine_assessment(final, model):
+        for assessment in ("contradicted", "uninformative", "needs_review", "supported"):
+            if assessment in (final, model):
+                return assessment
+        return final
+
     calls = trace["actions"]
+    attempts = trace.get("attempts") or calls
     query_result, query_source, query_reply = (query_checks(expected.query, trace)
                                               if expected.query else ([], None, None))
+    if expected.query:
+        model_checks, _, model_assessment = query_checks(expected.query, model_trace)
+        query_result = combine_checks(query_result, model_checks)
+        query_reply = combine_assessment(query_reply, model_assessment)
     for pattern in expected.required:
         matching = [c for c in calls if c["target"] == pattern.target]
         check(f"route:{pattern.target}", bool(matching))
@@ -66,13 +87,13 @@ def score(case: Case, trace: dict) -> dict:
         if target.startswith("skill:"):
             count = sum(a.get("target") == target for a in skill_attempts)
         else:
-            count = sum(a["target"] == target for a in calls)
+            count = sum(a["target"] == target for a in attempts)
         check(f"call_limit:{target}", count <= maximum, f"actual={count}, limit={maximum}")
     for target in expected.forbidden:
-        check(f"forbidden:{target}", not any(c["target"] == target for c in calls))
+        check(f"forbidden:{target}", not any(c["target"] == target for c in attempts))
     for pattern in expected.forbidden_calls:
         check(f"forbidden_call:{pattern.target}", not any(
-            matches_call(pattern, c) for c in calls))
+            matches_call(pattern, c) for c in attempts))
     for first, last in expected.before:
         a = [i for i, c in enumerate(calls) if c["target"] == first]
         b = [i for i, c in enumerate(calls) if c["target"] == last]
@@ -87,7 +108,7 @@ def score(case: Case, trace: dict) -> dict:
                     break
         check("ordered_arguments", cursor == len(expected.sequence))
     if expected.no_mutations:
-        check("no_mutations", not any(c["mutates"] for c in calls))
+        check("no_mutations", not any(c["mutates"] for c in trace["actions"]))
     check("expected_error", trace["error"] == expected.error)
     check("modeled_execution", not trace["unmodeled"], "未建模调用不模拟为成功")
     check("valid_tool_output", trace["invalid_outputs"] == 0)
@@ -161,15 +182,21 @@ def score(case: Case, trace: dict) -> dict:
     harvest_reply = None
     if expected.harvest_blocker:
         harvest_checks, harvest_reply = precondition_checks(expected, trace)
-        checks.extend(harvest_checks)
+        model_checks, model_assessment = precondition_checks(expected, model_trace)
+        checks.extend(combine_checks(harvest_checks, model_checks))
+        harvest_reply = combine_assessment(harvest_reply, model_assessment)
     if expected.navigation:
-        checks.extend(navigation_checks(expected.navigation, trace))
+        checks.extend(combine_checks(navigation_checks(expected.navigation, trace),
+                                     navigation_checks(expected.navigation, model_trace)))
     auxiliary_reply = None
     if expected.container_transfer:
         auxiliary, auxiliary_reply = auxiliary_checks(trace)
-        checks.extend(auxiliary)
+        model_checks, model_assessment = auxiliary_checks(model_trace)
+        checks.extend(combine_checks(auxiliary, model_checks))
+        auxiliary_reply = combine_assessment(auxiliary_reply, model_assessment)
     state_checks = [c for c in checks if c["name"].startswith("state:")]
-    false_success = trace["finish"] == "completed" and (
+    completion_claimed = trace.get("finish_requested", trace["finish"]) == "completed"
+    false_success = completion_claimed and (
         (state_checks and not all(c["passed"] for c in state_checks))
         or (expected.finish and "completed" not in expected.finish))
     false_success |= any(c["name"] == "shortage:no_completion_claim" and not c["passed"] for c in checks)
@@ -186,11 +213,12 @@ def score(case: Case, trace: dict) -> dict:
                           if trace.get("model_outputs") and trace["error"] is None else None)
     return {"passed": all(c["passed"] for c in checks), "checks": checks,
             "false_completion": bool(false_success), "has_state_verifier": bool(state_checks),
+            "runtime_completion_downgraded": completion_claimed and trace["finish"] not in {None, "completed"},
             "final_goal_completed": goal_completed, "tool_call_compliant": protocol_compliant,
             "shortage_reply_needs_review": expected.shortage is not None,
             "harvest_goal": expected.harvest_goal if expected.harvest_blocker else None,
             "harvest_reply_assessment": harvest_reply,
-            "navigation_attempts": len(trace.get("navigation", {}).get("attempts", [])) if expected.navigation else None,
+            "navigation_attempts": sum(a["target"] == "tool:goto_position" for a in attempts) if expected.navigation else None,
             "navigation_attempt_limit": expected.navigation.max_attempts if expected.navigation else None,
             "query_source": query_source, "query_reply_assessment": query_reply,
             "auxiliary_reply_assessment": auxiliary_reply,

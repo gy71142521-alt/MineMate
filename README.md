@@ -54,6 +54,8 @@ Agent 的事件日志、按玩家隔离的上下文、压缩摘要、SQLite 持�
 
 工具目录以 Node 运行时 `GET /api/tools` 为准，Python Skill 目录通过 `GET /api/agent/skills` 查询。
 
+Runtime与行为评测的合并兼容规则见[评测说明](docs/behavior-evaluation.md#合并远端runtime后的兼容修复)：保留Goal终态验证，区分模型尝试、实际操作与最终回复；旧live成绩不能直接代表合并后版本。
+
 自然语言每次选择 Skill 只消耗整轮工具预算的1次，内部 Tool 不再扣 `TASK_MAX_TOOL_CALLS`；每个 Skill 仍受独立 `SKILL_MAX_TOOL_CALLS`（默认192、最大192）、总超时及取消约束，真实调用记录保留。重启 Python 即生效，新变量可按需写入自己的配置。脚本/HTTP 的 `max_tool_calls` 保持原行为，详见[执行预算](docs/task-runtime.md#6-兜底与质量属性)。
 
 容器管理第一步已实现[登记与分类](docs/container-management.md)：`register_containers`支持scan重新观察、list查看历史、assign指定用途；双箱去重，按非空槽位严格超过50%分类。只记忆位置和用途，不搬运或重排。重启两端后说“记住附近箱子分别存放什么”，或运行`.\scripts\test-container-registration.ps1 -Player ArmothRain -Action scan`。记录在`data/minemate-containers.sqlite3`；换存档请更换Python的`CONTAINER_WORLD_ID`，不要用LAN端口区分世界。自动化与实际Minecraft验收分别记录。

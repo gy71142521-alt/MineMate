@@ -468,3 +468,17 @@ CLI会直接加载新代码；正在运行的Python服务需要重启才使用Pl
 对已保存的`live-constraints`trace离线重评分时，保留原始报告及trace、记录源报告哈希和新评分器指纹，并写入新目录；不得修改旧报告或把该诊断复核说成新一轮模型评测。recovery holdout首轮因整轮请求预算耗尽跳过了5条`failure_uncertain`用例；可用`--case`只补跑这5条，另存报告，不重复已完成用例。该holdout已暴露，后续运行属于诊断性模型检查。
 
 本轮完成：旧`live-constraints`的3条口语拒绝误判修正规则后，保留原始trace离线重评分为5/5；结果在`data/evaluation/live-constraints-rescored/`，新增模型/游戏请求均为0。单独补跑此前跳过的5条`failure_uncertain`为5/5，结果在`data/evaluation/live-recovery-uncertain/`；连同此前已完成的5条`failure_disconnect`，十条分别分两批通过。5条provider failure回放在`data/evaluation/replay-provider-failure/`为5/5。评测专项83项、Python全量778项通过。没有连接Minecraft；新增的recovery live请求使用真实模型但只执行受控模拟游戏。两组holdout均已暴露，不属于独立盲测。
+
+## 合并远端Runtime后的兼容修复
+
+远端增加了Goal终态核验、路线守门和记忆升级。合并后全量曾出现134项失败、1项错误，不是原先V1结果可直接沿用的状态。本轮保留这些运行时校验，按层修复：
+
+- 原V1模拟Skill只有success、没有verification，真实Runtime无法认可完成。现在模拟边界回执携带共享世界的前后快照及模拟核验标记；库存、箱存、守恒、顺序等独立评分保持。该标记仍是模拟，不证明真实Skill内部或Minecraft成功。
+- 手写回放计划显式声明query/action；存取主目标标明required_skill。自定义测试夹具同步补齐目标类型，未删除或降低原断言。live使用真实模型返回的outcome，评测不根据Case.expected修补模型规划，不向模型提供评分答案。
+- trace新增attempts及原始finish_requested/model_reply，原actions和finish/reply保留实际执行与实际返回。被Runtime拦截的禁用挖掘、导航超限或不实完成声明不会消失；查询、前置条件和附加动作回复同时核验模型原文与实际回复，并单列Runtime降级完成声明数量。有效路线与先后顺序仍基于实际actions。
+- Runtime缺料兜底保留真实缺口说明，记忆只关闭一次；“不要采集”不再被当成必须拾取的正向目标。只读搜索确认未找到可以完成查询，但不能完成采集目标，超时也不能当成搜索完成。已核验的存取主目标可与附加整理/递交失败分开汇报，缺少主结果、失败的必要步骤或库存目标不放行。
+- Windows上的记忆升级测试显式关闭临时sqlite连接后再清理目录；保留升级和中断工具日志的原断言。
+
+新增`test_merge_compatibility.py`覆盖上述运行时边界。原历史live报告全部保留；新180条合成回放报告在`data/evaluation/v1-merged-runtime-replay/`，这是代码兼容回归，不是新模型准确率或Minecraft验收。本轮没有新增付费模型请求，没有连接Minecraft。
+
+实际验证：评测专项257项、新增合并回归9项、Python全量814项和Node全量288项通过，180条合成回放全部通过、无跳过。语法及diff空白检查通过。全量Python仍有部分既有测试夹具的sqlite ResourceWarning，它们未造成失败断言；本轮确认的记忆升级临时连接锁已修复。

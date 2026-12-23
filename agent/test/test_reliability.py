@@ -398,8 +398,12 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         await self.memory.record_assistant(turn, None, [example.tool_call("demo", identity=n) for n in ("a", "b")])
         await self.memory.record_tool_result(turn, "a", "demo", {"success": True, "data": {"status": "completed"}})
         await self.memory.close()
-        with sqlite3.connect(self.path) as db:
-            db.execute("UPDATE memory_meta SET value='1' WHERE key='format_version'")
+        db = sqlite3.connect(self.path)
+        try:
+            with db:
+                db.execute("UPDATE memory_meta SET value='1' WHERE key='format_version'")
+        finally:
+            db.close()
         restarted = await self.open_memory()
         resumed = await restarted.begin_turn(PLAYER, "查状态")
         tools = [m for m in resumed.session.derive_messages("SYS") if m["role"] == "tool"]
@@ -407,6 +411,7 @@ class ReliabilityTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("completed", tools[0]["content"])
         self.assertIn("INTERRUPTED", tools[1]["content"])
         self.assertFalse(resumed.session.degraded)
+        await restarted.close()
 
     async def test_compaction_cancellation_persists_balanced_events(self):
         first = await self.memory.begin_turn(PLAYER, "x" * 2000)

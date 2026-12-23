@@ -319,25 +319,6 @@ class AgentRuntime:
             # 整批tool result写回后再提示，保持OpenAI工具消息配对完整。
             if outcome_notes:
                 messages.append({"role": "user", "content": "[编排器结果核验] " + " ".join(dict.fromkeys(outcome_notes))})
-            if state.tool_failure_nudge_pending:
-                names = "、".join(state.tool_failure_nudge_pending)
-                state.tool_failure_nudge_pending.clear()
-                messages.append({
-                    "role": "user",
-                    "content": f"[编排器提示] {names} 已经多次失败。先查实际掉落/背包/站位，不要继续重复；无法确认就结束。",
-                })
-            if state.navigation_nudge_pending:
-                messages.append({
-                    "role": "user",
-                    "content": "[编排器提示] 导航连续失败。不要反复去同一个实心/不可达位置；先用 inspect_block 检查脚部和头部，换站位或结束。",
-                })
-                state.navigation_nudge_pending = False
-            if state.error_nudge_pending:
-                messages.append({
-                    "role": "user",
-                    "content": "[编排器提示] 连续失败次数较多。请根据错误改变参数/工具或调用 update_plan，仍无法继续则 finish_task。",
-                })
-                state.error_nudge_pending = False
             if state.error_nudged and state.consecutive_errors >= self.settings.task_max_consecutive_errors * 2:
                 return await self._fallback(request, state, memory_turn, "error_limit")
             if state.invalid_outputs >= 4:
@@ -813,10 +794,10 @@ class AgentRuntime:
                         summary: str | None = None) -> dict:
         self._active.pop(request.player.lower(), None)
         await self._cancel(state, request.player)
-        if state.evidence.needs_action(state.goal_text) or state.evidence.goal.verify_inventory:
-            reply = "还没确认完成，我先停一下。"
-        elif summary:
+        if summary:
             reply = summary
+        elif state.evidence.needs_action(state.goal_text) or state.evidence.goal.verify_inventory:
+            reply = "还没确认完成，我先停一下。"
         elif state.last_text and not state.plan and state.tool_calls == 0 and state.consecutive_errors == 0:
             reply = state.last_text
         elif state.consecutive_errors > 0:
@@ -827,8 +808,8 @@ class AgentRuntime:
             reply = "我先停一下，还没弄完。"
         reply = redact(humanize_reply(reply), self.settings.llm_api_key) or "这次先到这儿。"
         await self._record_assistant(memory_turn, reply, [])
-        await self._end_memory(memory_turn, "timeout" if reason == "timeout" else "limit")
-        await self._end_memory(memory_turn, "blocked" if reason in {"awaiting_materials", "error_limit", "invalid_limit", "navigation_limit", "tool_failure_limit"} else "timeout" if reason == "timeout" else "limit")
+        memory_reason = "blocked" if reason == "awaiting_materials" else "timeout" if reason == "timeout" else "limit"
+        await self._end_memory(memory_turn, memory_reason)
         logger.warning("[Runtime] 兜底结束 reason=%s steps=%d tools=%d errors=%d",
                        reason, state.llm_steps, state.tool_calls, state.consecutive_errors)
         return {"intent": "conversation", "arguments": {}, "reply": reply}

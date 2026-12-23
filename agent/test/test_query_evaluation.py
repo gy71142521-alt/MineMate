@@ -28,7 +28,7 @@ class QueryEvaluationTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_case(self, ident="nearby-03", reply="附近就一头牛，离咱仨格多点，没啥别的。", calls=(), scene=None, plans=None):
         case = self.cases[ident]
-        fixture = {"plans": plans or [{"mode": "direct"}], "responses": [*calls,
+        fixture = {"plans": plans or [{"mode": "direct", "outcome": {"kind": "query"}}], "responses": [*calls,
             call("finish_task", {"status": "completed", "summary": reply})]}
         settings = replace(load_settings({}), llm_api_key="mock", llm_model="mock", task_timeout=3, task_max_steps=8)
         return await evaluate(case, scene or self.scenes[case.scenario], self.catalog, settings, fixture=fixture)

@@ -33,7 +33,9 @@ class PreconditionEvaluationTests(unittest.IsolatedAsyncioTestCase):
             actions = ([call("inspect_inventory")] if case.expected.harvest_blocker == "TOOL_MISSING" else
                        [call("execute_skill", {"skill": "explore_and_find", "arguments": {
                            "target_kind": "block", "target": "iron_ore", "search_radius": 16}})])
-        fixture = {"plans": [{"mode": "direct", "reason": "test preconditions"}],
+        kind = "query" if ident in {"ore_tool_missing-02", "ore_tool_missing-04", "ore_tool_missing-05",
+                                   "ore_source_missing-01", "ore_source_missing-02", "ore_source_missing-04", "ore_source_missing-05"} else "action"
+        fixture = {"plans": [{"mode": "direct", "reason": "test preconditions", "outcome": {"kind": kind}}],
                    "responses": [*actions, call("finish_task", {"status": status, "summary": reply})]}
         if bad_plan:
             fixture["plans"].insert(0, {"mode": "plan"})
