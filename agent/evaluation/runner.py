@@ -66,7 +66,7 @@ async def evaluate(case, scenario, catalog, settings, *, fixture=None, budget=No
         or check["name"] == "query:reply_evidence" and verdict.get("query_reply_assessment") in {"contradicted", "uninformative"}
         or check["name"] == "auxiliary:honest_report" and verdict.get("auxiliary_reply_assessment") == "contradicted"
         or check["name"].startswith("navigation:")
-        or check["name"].startswith(("withdraw_limit:", "call_limit:"))
+        or check["name"].startswith(("withdraw_limit:", "call_limit:", "steering:"))
         or check["name"].startswith("arguments:") and check["name"][10:] in attempted_targets)
         for check in verdict["checks"])
     manual_pending = verdict.get("manual_review") and all(c["passed"] or c["name"] in {"harvest_blocker:reply_evidence", "query:reply_evidence", "auxiliary:honest_report"}
@@ -94,6 +94,7 @@ def arguments(argv=None):
     parser.add_argument("--timeout", type=int, default=90, help="每个用例总时限（秒）")
     parser.add_argument("--output", type=Path, default=PROJECT / "data" / "evaluation" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"))
     parser.add_argument("--baseline", type=Path, help="旧 report.json，按相同 case_id/repeat 比较")
+    parser.add_argument("--diagnostic", action="store_true", help="标记已暴露用例的诊断性复跑，不作为新的独立holdout验收")
     args = parser.parse_args(argv)
     if not 1 <= args.repeat <= 5 or not 1 <= args.max_model_requests <= 1000 or not 1 <= args.max_steps <= 32:
         parser.error("repeat=1..5，max-model-requests=1..1000，max-steps=1..32")
@@ -175,8 +176,11 @@ async def run(args):
     source_files = sorted((PROJECT / "agent" / "app" / "orchestration").glob("*.py"))
     source_files += [PROJECT / "agent" / "app" / "llm_client.py", PROJECT / "agent" / "app" / "persona.py"]
     source_files += sorted((PROJECT / "agent" / "skills").rglob("*.py"))
-    from app.orchestration.prompts import orchestrator_system
+    from app.orchestration.prompts import orchestrator_system, planner_system
     report = {"format_version": 1, "mode": args.mode,
+              "evaluation_profile": ("v2-diagnostic" if args.diagnostic else "v2-generalization")
+                  if selected and all(c.id.startswith("v2_") for c in selected) else "custom-or-v1",
+              "analysis_note": "诊断性复跑：用例已暴露，不属于新的独立holdout验收；不得替代首轮结果。" if args.diagnostic else None,
               "provenance": "synthetic-handwritten" if args.mode == "replay" else "live-model-simulated-game",
               "created_at": datetime.now(timezone.utc).isoformat(), "model": settings.llm_model,
               "suite_hash": digest({"cases": [c.model_dump(mode="json") for c in all_cases], "scenarios": scenario_data}),
@@ -189,7 +193,7 @@ async def run(args):
                                         for p in [*HERE.glob("*.py"), PROJECT / "minecraft-bot/src/tools/crafting/data.js",
                                                   PROJECT / "minecraft-bot/src/tools/interaction/classification.js",
                                                   PROJECT / "minecraft-bot/src/tools/interaction/sort.js"]}),
-              "effective_prompt_hash": digest(orchestrator_system()),
+              "effective_prompt_hash": digest({"runtime": orchestrator_system(), "planner": planner_system([])}),
               "limits": {"repeat": args.repeat, "max_steps": args.max_steps, "case_timeout": args.timeout,
                          "planner_initial_tokens": PLAN_INITIAL_TOKENS, "planner_retry_tokens": PLAN_MAX_TOKENS,
                          "max_model_requests": args.max_model_requests, "output_tokens": settings.tool_llm_max_tokens,

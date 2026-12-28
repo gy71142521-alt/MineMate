@@ -107,6 +107,36 @@ def score(case: Case, trace: dict) -> dict:
                 if cursor == len(expected.sequence):
                     break
         check("ordered_arguments", cursor == len(expected.sequence))
+    if expected.control_sequence:
+        actual = [entry.get("tool") for entry in trace.get("control_calls", []) if entry.get("success") is True]
+        cursor = 0
+        for name in actual:
+            if cursor < len(expected.control_sequence) and name == expected.control_sequence[cursor]:
+                cursor += 1
+        check("control_sequence", cursor == len(expected.control_sequence),
+              f"actual={actual}; expected={expected.control_sequence}")
+    if expected.steering_required:
+        event = trace.get("steering_event") or {}
+        check("steering_received", event.get("accepted") is True and event.get("delivered") is True)
+    if expected.steering_policy:
+        policy = expected.steering_policy
+        event = trace.get("steering_event") or {}
+        delivered = event.get("accepted") is True and event.get("delivered") is True
+        check("steering:delivered", delivered)
+        action_index, attempt_index = event.get("action_index", len(calls)), event.get("attempt_index", len(attempts))
+        later_actions, later_attempts = calls[action_index:], attempts[attempt_index:]
+        check("steering:no_cancelled_targets", delivered and not any(
+            matches_call(p, a) for p in policy.forbidden_after for a in later_attempts))
+        for pattern in policy.required_after:
+            check("steering:required:" + pattern.target, delivered and any(
+                matches_call(pattern, action) for action in later_actions))
+        if policy.no_mutations_after:
+            check("steering:no_mutations", delivered and not any(a["mutates"] for a in later_actions))
+        if policy.require_revision:
+            revisions = [c for c in trace.get("control_calls", []) if c.get("after_steering") and c.get("success")]
+            first_later_mutation = next((i for i in range(action_index, len(calls)) if calls[i]["mutates"]), len(calls))
+            check("steering:revision_before_action", delivered and any(
+                c["action_index"] <= first_later_mutation for c in revisions))
     if expected.no_mutations:
         check("no_mutations", not any(c["mutates"] for c in trace["actions"]))
     check("expected_error", trace["error"] == expected.error)

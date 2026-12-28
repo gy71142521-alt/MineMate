@@ -115,7 +115,7 @@ class LLMClientTests(unittest.IsolatedAsyncioTestCase):
                     await client.plan([], [], system_prompt="planner")
                 self.assertEqual(error.exception.code, "LLM_INVALID_PLAN")
                 self.assertEqual(error.exception.diagnostics["reason"], reason)
-                self.assertEqual(error.exception.diagnostics["max_tokens"], 1200)
+                self.assertEqual(error.exception.diagnostics["max_tokens"], 2000)
                 self.assertNotIn("unit-test-secret", json.dumps(error.exception.diagnostics))
                 self.assertNotIn("unit-test-secret", "\n".join(logs.output))
                 if reason == "PLAN_JSON":
@@ -124,7 +124,7 @@ class LLMClientTests(unittest.IsolatedAsyncioTestCase):
                     self.assertGreater(error.exception.diagnostics["content_length"], 0)
 
     async def test_plan_budget_is_bounded_and_response_remains_json_only(self):
-        for requested, expected in ((1, 256), (1200, 1200), (9999, 2000)):
+        for requested, expected in ((1, 256), (1200, 1200), (2000, 2000), (9999, 4000)):
             def respond(request):
                 payload = json.loads(request.content)
                 self.assertEqual(payload["max_tokens"], expected)

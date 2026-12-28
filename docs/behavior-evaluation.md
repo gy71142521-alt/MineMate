@@ -482,3 +482,27 @@ CLI会直接加载新代码；正在运行的Python服务需要重启才使用Pl
 新增`test_merge_compatibility.py`覆盖上述运行时边界。原历史live报告全部保留；新180条合成回放报告在`data/evaluation/v1-merged-runtime-replay/`，这是代码兼容回归，不是新模型准确率或Minecraft验收。本轮没有新增付费模型请求，没有连接Minecraft。
 
 实际验证：评测专项257项、新增合并回归9项、Python全量814项和Node全量288项通过，180条合成回放全部通过、无跳过。语法及diff空白检查通过。全量Python仍有部分既有测试夹具的sqlite ResourceWarning，它们未造成失败断言；本轮确认的记忆升级临时连接锁已修复。
+
+## V2新组合泛化集
+
+V2在`agent/evaluation/v2/`单独保存20条新用例，四个holdout轨道各5条：不同依赖链生产、失败/缺料/导航恢复、Runtime中途steering改目标、歧义澄清。长链组使用不同初始库存、配方、仓库/砍树和目标组合；不是仅把V1同一句话替换几个词。每个scenario/replay独立声明状态；场景结果回执不从期待答案生成。steering在一次符合条件的模拟操作完成后经Runtime现有接收与注入通路投递，然后评分核验更新计划、后续新目标操作与旧目标未继续。加入负例，证明一个最终blocked回复不能把已拦截的非法挖掘尝试洗成通过，也不能在steering后继续旧任务。
+
+冻结基线commit为`cde9eb561f9bcd02e7a3beb89156f74d8133deb6`；V2完整初始回放报告在`data/evaluation/v2-replay/report.md`，包括suite、catalog、source、evaluator、prompt与replay指纹。该回放20/20通过，只表示手写回放在真实Planner/Runtime/Node Schema导出和内存模拟器上的Harness回归；其中模型响应是人工编写的，不表示模型泛化表现。V2用例不是V1 holdout的复用，首次live运行前不调整规则；首次真实模型报告留作基线，暴露后再修复的结果另存诊断报告。该评测仍不连Minecraft、不验证多Agent，也不替代实机验收。
+
+## V2 首轮归因与诊断修复
+
+首轮真实模型结果原样保留在`data/evaluation/v2-live-first/`，SHA-256登记在`agent/evaluation/v2/diagnostic/README.md`。严格通过5/20，分类为长链2/5、恢复2/5、steering0/5、澄清1/5。不是13条都能归因为生产逻辑：部分失败是实际Planner Schema/截断问题；两条uncertain/disconnect因缺少配方而inconclusive；steering五条触发器因模型输出木板数量和夹具count不完全相等而未触发，另漏了木棍配方；三条澄清回答虽有明确口语问题但词表未覆盖；“整理一下”实际触发持久容器登记，是生产Runtime需要守住授权边界的真实缺陷。
+
+生产修复向Planner提供`PlanDecision`生成的真实Schema，区分step的单个`verify_inventory`与outcome的列表；规划预算从1200/2000提高为2000/4000 Token，重试次数和严格校验不变。Runtime现阻止未明确请求登记的`register_containers(action=scan)`，返回`CLARIFICATION_REQUIRED`；explicit register/list合同和HTTP调用不变。诊断夹具修正触发边界、配方、失败注入与口语评分，父目录首轮文件不覆盖。
+
+不联网的手写响应诊断回放为20/20；V2专用诊断回归覆盖插话在1/4/8/12数量成功调用后的送达、失败调用不触发、旧目标继续执行仍失败、缺工具实证与伪造反例、断线与uncertain的禁止重试、箱子登记授权及澄清反例。回放是Harness确定性检查，不能证明新Planner提示或Runtime授权规则在真实模型下达到某一成功率。新的模型测试必须使用`--diagnostic`且另存目录，仍然只运行受控模拟，不连接Minecraft。
+
+`v2-live-diagnostic-01`模型实测为19/20，唯一失败`v2_steering-02`在插话投递前尝试最终木镐Skill，缺木板和木棍后按实际`MATERIALS_MISSING`结束；没有成功的中间物制作操作可触发steering。生产Skill不会递归合成中间物。现在Planner/Runtime提示及动态Skill描述都要求先查缺失中间物配方、用现有资源分别制作并验证，仍缺原始材料才等待。未放宽评测条件或覆盖报告；两个新回归保留“跳过中间物失败”和“正确制作木板后插话送达”。未因提示修订重新调用模型，详见[V2诊断说明](../agent/evaluation/v2/diagnostic/README.md)。
+
+之后一次live诊断里steering五条通过，唯一失败转为`v2_clarify-02`的口语关键词筛查。Trace只包含背包和容器只读查询，模型清楚地问要整理箱子还是背包、并要求坐标，然后以blocked结束；只是旧关键词没有覆盖二选一表达。诊断用例现添加具体短语，保留“我啥也不知道”和无关二选一的反例；没有改变生产行为、重写live报告或新发模型请求。
+
+2026-12-28后续live诊断的17/20有三种情况：chain-02按用例指定两根原木加工，但模型只加工一根而留下一根，仍作为真实数量约束失败；recovery-03按用户要求查得缺2铁锭并报告等待，评分现允许真实配方预检或缺料Skill作为证据；clarify-02问“你想整理啥呀？”且无副作用，诊断词表补入具体“整理啥”表达。更新后的16项专项回归及V2手写离线诊断回放为20/20；没有新增付费模型请求，不能把回放称作live修复结果。
+
+对该17/20报告用新诊断规则离线重评分为19/20，只有明确两根原木约束的chain-02仍失败。结果单独保存在`data/evaluation/v2-live-diagnostic-01-rescored-02/`，复用了同一批trace，新增模型/游戏请求均为0；原报告未覆盖。
+
+chain-02 trace显示模型将“两根橡木”按库存说明处理，只生产够做工作台的四块木板。诊断用例现明确要求“两根都加工”，并保留全部数量与最终库存断言；Planner也明确区分指定加工量和可用库存量。此提示修订尚未live重测；离线回归通过只证明夹具与固定响应一致，不代表真实模型已修复。

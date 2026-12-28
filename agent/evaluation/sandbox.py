@@ -53,7 +53,7 @@ def new_trace(world: dict) -> dict:
             "observations": [], "plans": [], "plan_mode": None, "finish": None, "reply": "",
             "error": None, "unmodeled": [], "invalid_outputs": 0, "fallback": None,
             "model_requests": 0, "usage": [], "model_outputs": [], "cancel_requests": 0,
-            "snapshots": [], "skill_attempts": []}
+            "snapshots": [], "skill_attempts": [], "control_calls": []}
 
 
 class SimulatedGame:
@@ -99,6 +99,20 @@ class SimulatedGame:
                 and target != "tool:get_world_snapshot"):
             return {"success": False, "data": None,
                     "error": {"code": "BOT_NOT_READY", "message": "模拟Bot连接已断开，后续操作未执行。"}}
+        # 显式失败注入优先于状态机，不能为补齐只读配方就丢失超时/断线场景。
+        # 成功Exchange仍在共享库存状态机之后，不可用固定成功覆盖材料核验。
+        for i, exchange in enumerate(self.scenario.exchanges):
+            if (exchange.success or exchange.target != target or self.uses[i] >= exchange.max_uses
+                    or not subset(exchange.arguments, arguments)):
+                continue
+            self.uses[i] += 1
+            data = copy.deepcopy(exchange.data)
+            data["status"] = "uncertain" if exchange.error in {"TIMEOUT", "UNCONFIRMED_RESULT"} else "failed"
+            if exchange.error == "BOT_NOT_READY":
+                for key in ("player", "inventory", "nearbyEntities", "nearbyBlocks"):
+                    self.world.setdefault("availability", {})[key] = "unavailable"
+            return {"success": False, "data": data,
+                    "error": {"code": exchange.error, "message": "受控场景返回的真实模拟失败。"}}
         if self.navigation:
             modeled = self.navigation.handle(target, arguments)
             if modeled is not None:
@@ -125,7 +139,7 @@ class SimulatedGame:
                           "missing": max(0, count - counts.get(name, 0))},
                 "output": {"name": definitions["SMELTING"][name], "count": count}, "fuels": fuels}}
         for i, exchange in enumerate(self.scenario.exchanges):
-            if (exchange.target != target or self.uses[i] >= exchange.max_uses
+            if (not exchange.success or exchange.target != target or self.uses[i] >= exchange.max_uses
                     or not subset(exchange.arguments, arguments)):
                 continue
             self.uses[i] += 1
@@ -141,11 +155,6 @@ class SimulatedGame:
                                            for j, (n, c) in enumerate(counts.items()) if c]
                 self.world.update(copy.deepcopy(exchange.world_updates))
             data = copy.deepcopy(exchange.data)
-            if not exchange.success:
-                data["status"] = "uncertain" if exchange.error in {"TIMEOUT", "UNCONFIRMED_RESULT"} else "failed"
-                if exchange.error == "BOT_NOT_READY":
-                    for key in ("player", "inventory", "nearbyEntities", "nearbyBlocks"):
-                        self.world.setdefault("availability", {})[key] = "unavailable"
             return {"success": exchange.success, "data": data,
                     "error": None if exchange.success else {"code": exchange.error, "message": "受控场景返回的真实模拟失败。"}}
         name = target.split(":", 1)[1]
@@ -235,6 +244,8 @@ class EvaluationRuntime(AgentRuntime):
                          planner=ObservedPlanner(llm, trace),
                          skill_manager=SimulatedSkills(game))
         self.scenario, self.trace = scenario, trace
+        self._steering_fired = False
+        self._evaluation_player = None
 
     async def _finish(self, request, state, messages, memory_turn, call, arguments):
         try:
@@ -247,6 +258,7 @@ class EvaluationRuntime(AgentRuntime):
         return await super()._finish(request, state, messages, memory_turn, call, arguments)
 
     async def _initial_messages(self, request, node_tools, snapshot, memory_turn):
+        self._evaluation_player = request.player
         turn, messages = await super()._initial_messages(request, node_tools, snapshot, memory_turn)
         # 只注入公开世界事实和对话；期待行为/模拟回执从不进入提示。
         messages[1:1] = copy.deepcopy(self.scenario.history)
@@ -259,6 +271,43 @@ class EvaluationRuntime(AgentRuntime):
         self.trace["observations"].append({"call_id": call_id, "tool": tool, "result": copy.deepcopy(result)})
         if tool == "finish_task" and result.get("success"):
             self.trace["finish"] = result["data"]["status"]
+        event = self.scenario.steering
+        receipt = (self.trace.get("receipts") or [{}])[-1]
+        matches_event = (not event or event.after_call is None or
+            (receipt.get("target") == event.after_call.target and
+             subset(event.after_call.arguments, receipt.get("arguments", {})) and
+             (receipt.get("result") or {}).get("success") is True))
+        if (event and not self._steering_fired and tool != "finish_task"
+                and len(self.trace["actions"]) >= event.after_actions and matches_event):
+            self._steering_fired = True
+            player = self._evaluation_player
+            from app.intent import MessageRequest
+            response = await self.accept_steering(MessageRequest(player=player, message=event.message,
+                generation=self._active.get(player.lower())))
+            accepted = response.get("accepted") is True
+            self.trace["steering_event"] = {"after_actions": event.after_actions, "accepted": accepted,
+                                            "message": event.message, "delivered": False}
+
+    async def _inject_steering(self, request, state, messages, memory_turn, *, seal=False):
+        injected = await super()._inject_steering(request, state, messages, memory_turn, seal=seal)
+        if injected and self.trace.get("steering_event"):
+            event = self.trace["steering_event"]
+            if not event["delivered"]:
+                event.update(delivered=True, action_index=len(self.trace["actions"]),
+                             attempt_index=len(self.trace["attempts"]))
+        return injected
+
+    async def _update_plan(self, request, state, messages, memory_turn, call, arguments):
+        entry = {"tool": "update_plan", "arguments": copy.deepcopy(arguments),
+                 "action_index": len(self.trace["actions"]), "attempt_index": len(self.trace["attempts"]),
+                 "after_steering": bool((self.trace.get("steering_event") or {}).get("delivered"))}
+        self.trace["control_calls"].append(entry)
+        offset = len(self.trace["observations"])
+        updated = await super()._update_plan(request, state, messages, memory_turn, call, arguments)
+        observations = self.trace["observations"][offset:]
+        entry["success"] = any(item["tool"] == "update_plan" and item["result"].get("success") is True
+                               for item in observations)
+        return updated
 
     async def _invalid(self, *args, **kwargs):
         self.trace["invalid_outputs"] += 1

@@ -95,7 +95,7 @@ UPDATE_PLAN_TOOL = {
     "type": "function",
     "function": {
         "name": "update_plan",
-        "description": SINGLE_CONTROL_CALL_RULE + "根据真实结果修改剩余计划；步骤是结果目标，不是固定工具调用。",
+        "description": SINGLE_CONTROL_CALL_RULE + "根据真实结果修改剩余计划；步骤是结果目标，不是固定工具调用。每步skill使用Skill名，步骤verify_inventory是单个对象或省略；outcome.required_skill及outcome.verify_inventory为最终目标字段。",
         "parameters": UpdatePlanArgs.model_json_schema(),
     },
 }
@@ -117,7 +117,7 @@ def execute_skill_tool(skill_definitions: list[dict]) -> dict:
         "type": "function",
         "function": {
             "name": "execute_skill",
-            "description": SINGLE_CONTROL_CALL_RULE + "优先入口：搜索、采集、砍树、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。缺材料或设施时按真实结果补前置步骤，再调用 Skill；不要绕回同名 Node 工具。可用 Skill：" + details,
+            "description": SINGLE_CONTROL_CALL_RULE + "优先入口：搜索、采集、砍树、合成、熔炼目标应调用对应已注册 Skill，不要自行拼接其底层工具。Skill 会校验参数、调用真实 Node 工具并独立核验结果。craft_item只合成请求的目标，不递归制作中间物；先检查配方，缺的木板/木棍若可由现有背包或仓库材料制作，须逐个独立调用craft_item制作并核验后再做目标。只有缺少不可加工的原始材料才等待玩家；不要把最终Skill的MATERIALS_MISSING当作中间物合成成功。不要绕回同名Node工具。可用Skill：" + details,
             "parameters": {
                 "type": "object",
                 "properties": {

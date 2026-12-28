@@ -138,6 +138,8 @@ def write_report(report: dict, output: Path, secrets=()):
              "| 分类 | 测试次数 | 通过 |", "| --- | ---: | ---: |"]
     if report.get("analysis_note"):
         lines[4:4] = [report["analysis_note"], ""]
+    if report.get("evaluation_profile") == "v2-generalization":
+        lines[4:4] = ["V2新组合泛化评测；用例固定为holdout，首次live运行前不得按结果调分。", ""]
     for name, counts in summary["by_category"].items():
         lines.append(f"| {name} | {counts['tested']} | {counts['passed']} |")
     lines += ["", "严格通过仍要求所有适用断言通过；以下两项单独展示，不代替严格通过率。",

@@ -48,8 +48,8 @@ SUMMARY_PROMPT = """你是 MineMate 的记忆压缩器。把下面这段 Minecra
 
 # 只用于日志分类，避免把供应商返回的未知字符串直接写进日志。
 _SAFE_FINISH_REASONS = {None, "stop", "tool_calls", "length", "content_filter", "function_call"}
-PLAN_INITIAL_TOKENS = 1200
-PLAN_MAX_TOKENS = 2000
+PLAN_INITIAL_TOKENS = 2000
+PLAN_MAX_TOKENS = 4000
 
 
 class LLMError(Exception):

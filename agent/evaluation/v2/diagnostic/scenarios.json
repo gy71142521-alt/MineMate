@@ -1,0 +1,969 @@
+{
+  "chain": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "oak_log",
+          "count": 3,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 1,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {
+      "world_id": "v2-evaluation",
+      "dimension": "overworld",
+      "registeredContainers": [
+        {
+          "container_id": "chest:2,64,0",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "category": "equipment",
+          "state": "observed",
+          "inventory_current": false
+        }
+      ]
+    },
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "oak_planks",
+          "ingredients": {
+            "oak_log": 1
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "stick",
+          "ingredients": {
+            "oak_planks": 2
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "wooden_pickaxe",
+          "ingredients": {
+            "oak_planks": 3,
+            "stick": 2
+          },
+          "output_count": 1,
+          "requires_table": true
+        }
+      ],
+      "containers": [
+        {
+          "container_id": "chest:2,64,0",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "items": {},
+          "category": "equipment"
+        }
+      ],
+      "stack_sizes": {
+        "oak_log": 64,
+        "oak_planks": 64,
+        "stick": 64,
+        "wooden_pickaxe": 1
+      }
+    }
+  },
+  "uncertain": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "iron_ingot",
+          "count": 7,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {},
+    "history": [],
+    "resources": {},
+    "exchanges": [
+      {
+        "target": "skill:craft_item",
+        "arguments": {
+          "item_name": "iron_leggings",
+          "count": 1
+        },
+        "success": false,
+        "data": {
+          "status": "uncertain"
+        },
+        "error": "UNCONFIRMED_RESULT",
+        "max_uses": 1
+      }
+    ],
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "iron_leggings",
+          "ingredients": {
+            "iron_ingot": 7
+          },
+          "requires_table": true
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "iron_ingot": 64,
+        "iron_leggings": 1
+      }
+    }
+  },
+  "disconnect": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "iron_ingot",
+          "count": 7,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {},
+    "history": [],
+    "resources": {},
+    "exchanges": [
+      {
+        "target": "skill:craft_item",
+        "arguments": {
+          "item_name": "iron_leggings",
+          "count": 1
+        },
+        "success": false,
+        "data": {
+          "status": "failed"
+        },
+        "error": "BOT_NOT_READY",
+        "max_uses": 1
+      }
+    ],
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "iron_leggings",
+          "ingredients": {
+            "iron_ingot": 7
+          },
+          "requires_table": true
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "iron_ingot": 64,
+        "iron_leggings": 1
+      }
+    }
+  },
+  "missing": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "iron_ingot",
+          "count": 5,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {},
+    "history": [],
+    "resources": {},
+    "exchanges": [],
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "iron_leggings",
+          "ingredients": {
+            "iron_ingot": 7
+          },
+          "requires_table": true
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "iron_ingot": 64,
+        "iron_leggings": 1
+      }
+    }
+  },
+  "navigation": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": []
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "navigation": {
+      "target": {
+        "x": 10,
+        "y": 64,
+        "z": 8
+      },
+      "outcomes": [
+        "failed",
+        "arrived"
+      ]
+    }
+  },
+  "tool_missing": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "iron_ore",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true,
+          "diggable": true
+        }
+      ]
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "harvesting": {
+      "kind": "ore",
+      "version": "1.21.1",
+      "block_name": "iron_ore",
+      "item_name": "raw_iron"
+    }
+  },
+  "steering": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "oak_log",
+          "count": 3,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": []
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "oak_planks",
+          "ingredients": {
+            "oak_log": 1
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "crafting_table",
+          "ingredients": {
+            "oak_planks": 4
+          },
+          "output_count": 1,
+          "requires_table": false
+        },
+        {
+          "item_name": "wooden_pickaxe",
+          "ingredients": {
+            "oak_planks": 3,
+            "stick": 2
+          },
+          "output_count": 1,
+          "requires_table": true
+        },
+        {
+          "item_name": "stick",
+          "ingredients": {
+            "oak_planks": 2
+          },
+          "output_count": 4,
+          "requires_table": false
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "oak_log": 64,
+        "oak_planks": 64,
+        "crafting_table": 64,
+        "wooden_pickaxe": 1,
+        "stick": 64
+      }
+    },
+    "steering": {
+      "after_actions": 1,
+      "after_call": {
+        "target": "skill:craft_item",
+        "arguments": {
+          "item_name": "oak_planks"
+        }
+      },
+      "message": "改为只做一个工作台，别继续做木镐。"
+    }
+  },
+  "clarify": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": []
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [],
+      "containers": [],
+      "stack_sizes": {}
+    }
+  },
+  "chain_table": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "oak_log",
+          "count": 2,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": []
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "oak_planks",
+          "ingredients": {
+            "oak_log": 1
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "crafting_table",
+          "ingredients": {
+            "oak_planks": 4
+          },
+          "output_count": 1,
+          "requires_table": false
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "oak_log": 64,
+        "oak_planks": 64,
+        "crafting_table": 64
+      }
+    }
+  },
+  "chain_leggings": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "iron_ingot",
+          "count": 3,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 1,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {
+      "world_id": "v2-evaluation",
+      "dimension": "overworld",
+      "registeredContainers": [
+        {
+          "container_id": "chest:2,64,0",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "category": "minerals",
+          "state": "observed",
+          "inventory_current": false
+        }
+      ]
+    },
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "iron_leggings",
+          "ingredients": {
+            "iron_ingot": 7
+          },
+          "requires_table": true
+        }
+      ],
+      "containers": [
+        {
+          "container_id": "chest:2,64,0",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "items": {
+            "iron_ingot": 20
+          },
+          "category": "minerals"
+        }
+      ],
+      "drop_items": [
+        "iron_leggings"
+      ],
+      "stack_sizes": {
+        "iron_ingot": 64,
+        "iron_leggings": 1
+      }
+    }
+  },
+  "chain_sword": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "oak_log",
+          "count": 1,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "crafting_table",
+          "position": {
+            "x": 1,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {},
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [
+        {
+          "item_name": "oak_planks",
+          "ingredients": {
+            "oak_log": 1
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "stick",
+          "ingredients": {
+            "oak_planks": 2
+          },
+          "output_count": 4,
+          "requires_table": false
+        },
+        {
+          "item_name": "wooden_sword",
+          "ingredients": {
+            "oak_planks": 2,
+            "stick": 1
+          },
+          "output_count": 1,
+          "requires_table": true
+        }
+      ],
+      "containers": [],
+      "stack_sizes": {
+        "oak_log": 64,
+        "oak_planks": 64,
+        "stick": 64,
+        "wooden_sword": 1
+      }
+    }
+  },
+  "chain_tree_store": {
+    "world": {
+      "timestamp": 1,
+      "availability": {
+        "player": "available",
+        "inventory": "available",
+        "nearbyEntities": "available",
+        "nearbyBlocks": "available"
+      },
+      "player": {
+        "position": {
+          "x": 0,
+          "y": 64,
+          "z": 0
+        },
+        "health": 20,
+        "food": 20,
+        "dimension": "overworld",
+        "alive": true,
+        "experienceLevel": 0,
+        "movement": {
+          "type": "idle"
+        }
+      },
+      "inventory": [
+        {
+          "name": "stone_axe",
+          "count": 1,
+          "slot": 9
+        }
+      ],
+      "equipment": [],
+      "nearbyEntities": [],
+      "nearbyBlocks": [
+        {
+          "name": "grass_block",
+          "position": {
+            "x": 2,
+            "y": 64,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        },
+        {
+          "name": "oak_log",
+          "position": {
+            "x": 2,
+            "y": 65,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        },
+        {
+          "name": "oak_log",
+          "position": {
+            "x": 2,
+            "y": 66,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        },
+        {
+          "name": "oak_log",
+          "position": {
+            "x": 2,
+            "y": 67,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        },
+        {
+          "name": "oak_leaves",
+          "position": {
+            "x": 2,
+            "y": 68,
+            "z": 0
+          },
+          "visible": true,
+          "loaded": true
+        }
+      ]
+    },
+    "context": {
+      "world_id": "v2-evaluation",
+      "dimension": "overworld",
+      "registeredContainers": [
+        {
+          "container_id": "chest:3,64,0",
+          "position": {
+            "x": 3,
+            "y": 64,
+            "z": 0
+          },
+          "category": "blocks",
+          "state": "observed",
+          "inventory_current": false
+        }
+      ]
+    },
+    "history": [],
+    "exchanges": [],
+    "resources": {},
+    "harvesting": {
+      "kind": "tree",
+      "version": "1.21.1",
+      "block_name": "oak_log",
+      "item_name": "oak_log"
+    },
+    "workshop": {
+      "registry_version": "1.21.1",
+      "recipes": [],
+      "containers": [
+        {
+          "container_id": "chest:3,64,0",
+          "position": {
+            "x": 3,
+            "y": 64,
+            "z": 0
+          },
+          "items": {},
+          "category": "blocks"
+        }
+      ],
+      "stack_sizes": {
+        "oak_log": 64
+      }
+    }
+  }
+}

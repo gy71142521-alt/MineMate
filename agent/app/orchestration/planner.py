@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from ..llm_client import LLMClient, LLMError, PLAN_INITIAL_TOKENS, PLAN_MAX_TOKENS
 from .models import PlanDecision, plan_validation_errors
-from .prompts import PLANNER_PROMPT
+from .prompts import planner_system
 
 logger = logging.getLogger("minemate.orchestration.planner")
 
@@ -37,7 +37,7 @@ class Planner:
                 # 描述截断不能让 Planner 只看到第一个 Skill；名称直接来自动态 Schema。
                 summary["skills"] = function.get("parameters", {}).get("properties", {}).get("skill", {}).get("enum", [])
             summaries.append(summary)
-        system_prompt = PLANNER_PROMPT.replace("{tools}", json.dumps(summaries, ensure_ascii=False))
+        system_prompt = planner_system(summaries)
         attempt_messages = list(messages)
         token_budget = PLAN_INITIAL_TOKENS
         for attempt in range(self.max_attempts):

@@ -70,7 +70,9 @@ class FinishArgs(StrictModel):
 
 def plan_validation_errors(error) -> list[dict]:
     """只导出固定字段路径和校验类型，未知字段名及原始值不进入日志/重试。"""
-    fields = {"mode", "goal", "steps", "reason", "title", "success_criteria", "status"}
+    fields = {"mode", "goal", "steps", "reason", "title", "success_criteria", "status",
+              "outcome", "skill", "required_skill", "verify_inventory", "kind", "dimension",
+              "item", "count"}
     return [{"path": ".".join(str(p) if type(p) is int or p in fields else "*" for p in e["loc"]) or "$",
              "type": e["type"]}
             for e in error.errors(include_input=False, include_context=False, include_url=False)[:8]]

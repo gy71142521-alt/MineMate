@@ -5,7 +5,7 @@ from pydantic import Field
 from ..models import SkillParameters
 
 NAME = "craft_item"
-DESCRIPTION = "按真实配方合成并核验新增产物；先用背包，再从已登记仓库实时取缺额。工作台先用附近已有的，再取背包/仓库中的放置。材料或工作台不足时报告缺口等待玩家，不自行采集。"
+DESCRIPTION = "按真实配方合成单个目标并核验新增产物；优先使用背包和登记仓库材料，复用附近或现有工作台。不会递归制作木板、木棍等中间物；能由现有材料制作的中间物须由Agent分别调用本Skill合成后再制作目标。缺少原始材料或工作台依赖无法满足时报告缺口等待，不自行采集。"
 PRECONDITIONS = ("bot_ready", "inventory_available", "recipe_available", "materials_available", "workbench_accessible_if_required")
 SUCCESS_CRITERIA = ("inventory_increase_reached", "same_dimension")
 REQUIRED_TOOLS = ("resolve_resource", "inspect_recipe", "find_block", "inspect_block",

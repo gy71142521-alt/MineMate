@@ -499,6 +499,7 @@ class WorkshopSimulation:
                            coverageComplete=False, inventoryObserved=False, exists=bool(containers))
         return None
 
+
     def deposit_from_new(self, args):
         """按容器记忆差集选择唯一新源，再复用共享出库/入库状态机。"""
         if not any(c["registered"] and c["dimension"] == self.world["player"]["dimension"]

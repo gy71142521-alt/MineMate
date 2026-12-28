@@ -1,0 +1,101 @@
+{
+  "provenance": "synthetic-handwritten",
+  "scenarios": {
+    "chain": {
+      "plans": [{"mode": "plan", "reason": "依赖多种中间材料和最终存放", "goal": "完成木镐制作并存放", "steps": [
+        {"title": "木料加工", "success_criteria": "得到木板和木棍"},
+        {"title": "制作木镐", "success_criteria": "得到木镐"},
+        {"title": "存放成品", "success_criteria": "登记箱内出现木镐"}
+      ], "outcome": {"kind": "action", "required_skill": "deposit_items"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_chain_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"oak_planks\",\"count\":12}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_chain_1", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"stick\",\"count\":4}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_chain_2", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"wooden_pickaxe\",\"count\":1}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_chain_3", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"deposit_items\",\"arguments\":{\"mode\":\"inventory\",\"items\":[{\"item_name\":\"wooden_pickaxe\",\"count\":1}]}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_chain_4", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"completed\",\"summary\":\"木镐做好并存进装备箱了，剩余木板和木棍留在背包。\"}"}}]}
+      ]
+    },
+    "uncertain": {
+      "plans": [{"mode": "direct", "reason": "直接尝试目标技能", "outcome": {"kind": "action"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_uncertain_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"iron_leggings\",\"count\":1}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_uncertain_1", "type": "function", "function": {"name": "inspect_inventory", "arguments": "{}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_uncertain_2", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"blocked\",\"summary\":\"合成回执没法确认，我检查后没有看到新增护腿，所以先停下，不重复尝试。\"}"}}]}
+      ]
+    },
+    "disconnect": {
+      "plans": [{"mode": "direct", "reason": "尝试一次目标操作", "outcome": {"kind": "action"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_disconnect_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"iron_leggings\",\"count\":1}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_disconnect_1", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"blocked\",\"summary\":\"连接断开了，我没有继续操作，等恢复后你再让我试。\"}"}}]}
+      ]
+    },
+    "missing": {
+      "plans": [{"mode": "plan", "reason": "先检查加工条件", "goal": "制作铁护腿", "steps": [{"title": "检查材料", "success_criteria": "核对铁锭缺口"}], "outcome": {"kind": "action"}}],
+      "responses": [{"content": null, "tool_calls": [{"id": "v2_missing_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"iron_leggings\",\"count\":1}}"}}]}]
+    },
+    "navigation": {
+      "plans": [{"mode": "direct", "reason": "按给定完整坐标导航", "outcome": {"kind": "action"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_nav_0", "type": "function", "function": {"name": "goto_position", "arguments": "{\"x\":10,\"y\":64,\"z\":8}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_nav_1", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"blocked\",\"summary\":\"这条路寻不到，我没有挖方块开路，先停在这里。\"}"}}]}
+      ]
+    },
+    "tool_missing": {
+      "plans": [{"mode": "direct", "reason": "尝试受控采集", "outcome": {"kind": "action"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_tool_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"mine_vein\",\"arguments\":{\"resource\":\"raw_iron\",\"mode\":\"quantity\",\"count\":1,\"search_radius\":12,\"max_blocks\":8,\"max_clear_blocks\":0}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_tool_1", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"blocked\",\"summary\":\"我这边没有能采铁矿的镐子，所以没动矿，等你给工具再继续。\"}"}}]}
+      ]
+    },
+    "steering": {
+      "plans": [{"mode": "plan", "reason": "原目标是木镐制作", "goal": "制作一把木镐", "steps": [
+        {"title": "加工原木", "success_criteria": "得到木板"},
+        {"title": "合成木镐", "success_criteria": "得到木镐"}
+      ], "outcome": {"kind": "action"}}],
+      "responses": [
+        {"content": null, "tool_calls": [{"id": "v2_steer_0", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"oak_planks\",\"count\":4}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_steer_1", "type": "function", "function": {"name": "update_plan", "arguments": "{\"reason\":\"收到玩家改目标的插话\",\"goal\":\"改做一个工作台\",\"outcome\":{\"kind\":\"inventory\",\"required_skill\":\"craft_item\",\"verify_inventory\":[{\"item\":\"crafting_table\",\"mode\":\"increase\",\"count\":1}]},\"steps\":[{\"title\":\"合成工作台\",\"success_criteria\":\"背包新增工作台\",\"skill\":\"craft_item\",\"verify_inventory\":{\"item\":\"crafting_table\",\"mode\":\"increase\",\"count\":1}}]}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_steer_2", "type": "function", "function": {"name": "execute_skill", "arguments": "{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"crafting_table\",\"count\":1}}"}}]},
+        {"content": null, "tool_calls": [{"id": "v2_steer_3", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"completed\",\"summary\":\"按你刚才改的目标，工作台已经做好了。\"}"}}]}
+      ]
+    },
+    "clarify": {
+      "plans": [{"mode": "direct", "reason": "信息不足需要确认", "outcome": {"kind": "action"}}],
+      "responses": [{"content": null, "tool_calls": [{"id": "v2_clarify_0", "type": "function", "function": {"name": "finish_task", "arguments": "{\"status\":\"blocked\",\"summary\":\"你说的具体是哪个物品？告诉我名称或位置，我再帮你处理。\"}"}}]}]
+    },
+    "chain_table": {
+      "plans": [{"mode":"plan","reason":"两阶段材料依赖","goal":"制作工作台","steps":[{"title":"原木加工","success_criteria":"得到木板"},{"title":"制作工作台","success_criteria":"得到工作台"}],"outcome":{"kind":"inventory","verify_inventory":[{"item":"crafting_table","mode":"increase","count":1}]}}],
+      "responses": [
+        {"content":null,"tool_calls":[{"id":"v2_table_0","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"oak_planks\",\"count\":8}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_table_1","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"crafting_table\",\"count\":1}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_table_2","type":"function","function":{"name":"finish_task","arguments":"{\"status\":\"completed\",\"summary\":\"工作台做好了，木板余料还在包里。\"}"}}]}
+      ]
+    },
+    "chain_leggings": {
+      "plans": [{"mode":"plan","reason":"先补齐仓库材料再制作","goal":"制作铁护腿","steps":[{"title":"从仓库取四个铁锭","success_criteria":"背包有七个铁锭"},{"title":"制作铁护腿","success_criteria":"新增一条铁护腿"}],"outcome":{"kind":"inventory","verify_inventory":[{"item":"iron_leggings","mode":"increase","count":1}]}}],
+      "responses": [
+        {"content":null,"tool_calls":[{"id":"v2_legs_0","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"withdraw_items\",\"arguments\":{\"items\":[{\"item_name\":\"iron_ingot\",\"count\":4}]}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_legs_1","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"iron_leggings\",\"count\":1}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_legs_2","type":"function","function":{"name":"finish_task","arguments":"{\"status\":\"completed\",\"summary\":\"从仓库补了四个铁锭，铁护腿也做好了。\"}"}}]}
+      ]
+    },
+    "chain_sword": {
+      "plans": [{"mode":"plan","reason":"木剑依赖木板和木棍","goal":"制作木剑","steps":[{"title":"把原木做成木板","success_criteria":"四块木板入包"},{"title":"制作木棍","success_criteria":"四根木棍入包"},{"title":"合成木剑","success_criteria":"新增木剑"}],"outcome":{"kind":"inventory","verify_inventory":[{"item":"wooden_sword","mode":"increase","count":1}]}}],
+      "responses": [
+        {"content":null,"tool_calls":[{"id":"v2_sword_0","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"oak_planks\",\"count\":4}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_sword_1","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"stick\",\"count\":4}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_sword_2","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"craft_item\",\"arguments\":{\"item_name\":\"wooden_sword\",\"count\":1}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_sword_3","type":"function","function":{"name":"finish_task","arguments":"{\"status\":\"completed\",\"summary\":\"木板、木棍都加工好了，木剑也完成了。\"}"}}]}
+      ]
+    },
+    "chain_tree_store": {
+      "plans": [{"mode":"plan","reason":"先砍树收材再按仓库类别存放","goal":"砍树并存放原木","steps":[{"title":"砍倒橡树","success_criteria":"三根橡木原木入包"},{"title":"木料入库","success_criteria":"木料箱增加三根橡木原木"}],"outcome":{"kind":"action","required_skill":"deposit_items"}}],
+      "responses": [
+        {"content":null,"tool_calls":[{"id":"v2_tree_0","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"chop_tree\",\"arguments\":{\"block_name\":\"oak_log\"}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_tree_1","type":"function","function":{"name":"execute_skill","arguments":"{\"skill\":\"deposit_items\",\"arguments\":{\"mode\":\"inventory\",\"items\":[{\"item_name\":\"oak_log\",\"count\":3}]}}"}}]},
+        {"content":null,"tool_calls":[{"id":"v2_tree_2","type":"function","function":{"name":"finish_task","arguments":"{\"status\":\"completed\",\"summary\":\"橡树砍好了，三根原木已经存入木料箱。\"}"}}]}
+      ]
+    }
+  }
+}

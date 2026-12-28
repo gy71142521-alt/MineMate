@@ -914,7 +914,7 @@ class EvaluationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decision.mode, "direct")
         self.assertEqual([p["valid"] for p in trace["plans"]], [False, True])
         self.assertEqual(trace["plans"][0]["diagnostics"]["reason"], "PLAN_OUTPUT_LIMIT")
-        self.assertEqual(trace["plans"][0]["diagnostics"]["max_tokens"], 1200)
+        self.assertEqual(trace["plans"][0]["diagnostics"]["max_tokens"], 2000)
         self.assertNotIn("private-incomplete-plan", json.dumps(trace))
 
     async def test_schema_plan_diagnostic_redacts_unknown_field_names(self):

@@ -514,6 +514,64 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("先到这儿", result["reply"])
         self.assertEqual(client.execute.await_count, 1)
 
+    async def test_invalid_update_plan_returns_nested_schema_feedback(self):
+        runtime, llm, _client = self.runtime(planner_mode="plan")
+        invalid = {"goal": "新目标", "steps": [{"title": "步骤", "success_criteria": "完成",
+                   "required_skill": "craft_item", "verify_inventory": []}]}
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("update_plan", invalid)]},
+            {"tool_calls": [finish_call("无法继续。", status="blocked")]},
+        ]
+        result = await runtime.run(MessageRequest(player="Steve", message="执行复杂任务"))
+        self.assertEqual(result["reply"], "无法继续。")
+        observation = next(m for m in llm.tool_completion.call_args_list[1].args[0]
+                           if m.get("role") == "tool" and m.get("tool_call_id") == "call1")
+        payload = json.loads(observation["content"])
+        self.assertEqual(payload["error"]["code"], "INVALID_ARGUMENT")
+        self.assertIn("steps.0.verify_inventory", json.dumps(payload["error"]["details"]))
+        self.assertIn("steps.0.required_skill", json.dumps(payload["error"]["details"]))
+
+    async def test_update_plan_cannot_change_final_goal_without_steering(self):
+        runtime, llm, _client, _skills = self.skill_runtime(planner_mode="plan")
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("update_plan", {
+                "outcome": {"kind": "inventory", "verify_inventory": [
+                    {"item": "crafting_table", "count": 1, "mode": "increase"}]},
+                "steps": [{"title": "做工作台", "success_criteria": "背包新增工作台", "skill": "craft_item"}],
+            })]},
+            {"tool_calls": [finish_call("目标条件没有变化。", status="partial")]},
+        ]
+        await runtime.run(MessageRequest(player="Steve", message="执行复杂任务"))
+        observation = next(m for m in llm.tool_completion.call_args_list[1].args[0]
+                           if m.get("role") == "tool" and m.get("tool_call_id") == "call1")
+        payload = json.loads(observation["content"])
+        self.assertEqual(payload["error"]["code"], "INVALID_ARGUMENT")
+        self.assertIn("没有玩家改目标的插话", payload["error"]["message"])
+
+    async def test_ambiguous_target_cannot_register_containers(self):
+        runtime, llm, client = self.runtime()
+        runtime.skill_manager = AsyncMock()
+        runtime.skill_manager.registry = create_skill_registry()
+        client.catalog.return_value = ({"demo": demo_definition()}, 1)
+        llm.tool_completion.side_effect = [
+            {"tool_calls": [tool_call("execute_skill", {"skill": "register_containers",
+                                                         "arguments": {"action": "scan"}})]},
+            {"tool_calls": [finish_call("你想整理什么呢？", status="blocked")]},
+        ]
+        result = await runtime.run(MessageRequest(player="Steve", message="帮我把东西整理一下"))
+        self.assertEqual(runtime.skill_manager.submit.await_count, 0)
+        self.assertEqual(result["reply"], "你想整理什么呢？")
+        note = next(m for m in llm.tool_completion.call_args_list[1].args[0]
+                    if m.get("role") == "tool" and "CLARIFICATION_REQUIRED" in m.get("content", ""))
+        self.assertIsNotNone(note)
+
+    async def test_explicit_container_registration_remains_available(self):
+        from app.orchestration.runtime import AgentRuntime
+        for message in ("帮我登记一下附近的箱子", "扫描一下周围的箱子", "盘点所有容器", "查看箱子分类"):
+            self.assertTrue(AgentRuntime._explicit_container_registration(message), message)
+        for message in ("查看已登记箱子", "帮我把东西整理一下", "把那个放过去"):
+            self.assertFalse(AgentRuntime._explicit_container_registration(message), message)
+
     async def test_malformed_tool_call_is_fed_back_not_crashing(self):
         runtime, llm, client = self.runtime()
         llm.tool_completion.side_effect = [

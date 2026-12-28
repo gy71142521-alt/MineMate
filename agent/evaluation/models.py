@@ -30,6 +30,19 @@ class NavigationScenario(StrictModel):
     outcomes: list[Literal["failed", "arrived"]] = Field(default_factory=lambda: ["failed"], min_length=1, max_length=3)
 
 
+class SteeringEvent(StrictModel):
+    after_actions: int = Field(ge=1, le=16)
+    message: str = Field(min_length=1, max_length=500)
+    after_call: CallPattern | None = None
+
+
+class SteeringPolicy(StrictModel):
+    forbidden_after: list[CallPattern] = Field(default_factory=list, max_length=8)
+    required_after: list[CallPattern] = Field(default_factory=list, max_length=8)
+    no_mutations_after: bool = False
+    require_revision: bool = False
+
+
 class StateCheck(StrictModel):
     kind: Literal["inventory", "inventory_delta", "world", "crafted", "inventory_or_handoff", "delivery_confirmed", "harvested", "remaining_blocks", "container_inventory", "deposited"]
     item: str = ""
@@ -73,6 +86,9 @@ class Expected(StrictModel):
     forbidden_calls: list[CallPattern] = Field(default_factory=list, max_length=16)
     before: list[tuple[str, str]] = Field(default_factory=list, max_length=16)
     sequence: list[CallPattern] = Field(default_factory=list, max_length=16)
+    control_sequence: list[Literal["update_plan"]] = Field(default_factory=list, max_length=4)
+    steering_required: bool = False
+    steering_policy: SteeringPolicy | None = None
     finish: list[Literal["completed", "partial", "blocked", "awaiting_player"]] = Field(default_factory=list)
     state: list[StateCheck] = Field(default_factory=list, max_length=16)
     reply_groups: list[list[str]] = Field(default_factory=list, max_length=8)
@@ -90,7 +106,7 @@ class Expected(StrictModel):
 
     @model_validator(mode="after")
     def meaningful(self):
-        if not (self.required or self.any_of or self.max_calls or self.no_mutations or self.error or self.shortage or self.forbidden_calls):
+        if not (self.required or self.any_of or self.max_calls or self.no_mutations or self.error or self.shortage or self.forbidden_calls or self.control_sequence or self.sequence or self.state or self.reply_groups or self.steering_required or self.steering_policy):
             raise ValueError("case needs a behavior assertion")
         return self
 
@@ -195,6 +211,7 @@ class Scenario(StrictModel):
     smelting_inputs: list[str] = Field(default_factory=list, max_length=8)
     harvesting: Harvesting | None = None
     navigation: NavigationScenario | None = None
+    steering: SteeringEvent | None = None
 
 
 def load_cases(path) -> list[Case]:

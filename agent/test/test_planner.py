@@ -4,7 +4,9 @@ from unittest.mock import AsyncMock
 from app.orchestration import Planner
 from app.orchestration.models import PlanDecision
 from app.orchestration.tools import execute_skill_tool
-from app.llm_client import LLMError
+from app.llm_client import LLMError, PLAN_INITIAL_TOKENS, PLAN_MAX_TOKENS
+from app.orchestration.prompts import planner_system
+import json
 from skills.catalog import create_skill_registry
 
 
@@ -59,7 +61,8 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         result = await planner.decide(messages, [])
         self.assertEqual(result.mode, "direct")
         first, second = llm.plan.await_args_list
-        self.assertEqual([first.kwargs["max_tokens"], second.kwargs["max_tokens"]], [1200, 2000])
+        self.assertEqual([first.kwargs["max_tokens"], second.kwargs["max_tokens"]],
+                         [PLAN_INITIAL_TOKENS, PLAN_MAX_TOKENS])
         self.assertIn("PLAN_OUTPUT_LIMIT", second.args[0][-1]["content"])
         self.assertEqual(len(messages), 1)
 
@@ -75,7 +78,41 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         for output in (feedback, "\n".join(captured.output)):
             self.assertNotIn("unit-test-secret", output)
             self.assertNotIn("private-value", output)
-        self.assertEqual(llm.plan.await_args_list[1].kwargs["max_tokens"], 1200)
+        self.assertEqual(llm.plan.await_args_list[1].kwargs["max_tokens"], PLAN_INITIAL_TOKENS)
+
+    async def test_prompt_contains_actual_nested_schema_and_distinct_inventory_shapes(self):
+        planner, llm = self.planner([{"mode": "direct"}])
+        await planner.decide([], [])
+        prompt = llm.plan.call_args.kwargs["system_prompt"]
+        schema = json.dumps(PlanDecision.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+        self.assertIn(schema, prompt)
+        self.assertEqual(prompt, planner_system([]))
+        self.assertIn("outcome.verify_inventory 是对象列表", prompt)
+        self.assertIn("verify_inventory 是单个对象或 null", prompt)
+        self.assertIn("不会递归制作木板、木棍等中间物", prompt)
+        self.assertIn("逐项检查缺失原料的配方", prompt)
+        self.assertIn("N是本次加工量", prompt)
+        self.assertIn("按目标最少消耗并保留余料", prompt)
+
+    def test_execute_skill_description_explains_intermediate_crafting_boundary(self):
+        definitions = create_skill_registry().list()
+        description = execute_skill_tool(definitions)["function"]["description"]
+        self.assertIn("不递归制作中间物", description)
+        self.assertIn("逐个独立调用craft_item", description)
+        self.assertIn("不可加工的原始材料", description)
+
+    async def test_wrong_nested_shapes_remain_rejected_and_retry_names_fields(self):
+        bad = {"mode": "plan", "goal": "制作成品", "steps": [{
+            "title": "制作", "success_criteria": "新增", "required_skill": "craft_item",
+            "verify_inventory": [{"item": "stone_pickaxe", "count": 1, "mode": "increase"}]}]}
+        planner, llm = self.planner([bad, {"mode": "direct"}])
+        decision = await planner.decide([], [])
+        self.assertEqual(decision.mode, "direct")
+        feedback = llm.plan.await_args_list[1].args[0][-1]["content"]
+        self.assertIn("steps.0.verify_inventory", feedback)
+        self.assertIn("steps.0.required_skill", feedback)
+        self.assertIn("model_type", feedback)
+        self.assertIn("extra_forbidden", feedback)
 
     async def test_repeated_truncation_still_stops_at_attempt_limit(self):
         error = LLMError(502, "LLM_INVALID_PLAN", "truncated", diagnostics={"reason": "PLAN_OUTPUT_LIMIT"})

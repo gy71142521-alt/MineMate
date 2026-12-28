@@ -9,9 +9,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 import uuid
 from dataclasses import dataclass, field
 from typing import Any
+
+from pydantic import ValidationError
 
 from .. import diagnostics
 from ..config import Settings
@@ -27,7 +30,7 @@ from ..tool_loop import (
     display_reply,
     parse_arguments,
 )
-from .models import FinishArgs, PlanDecision, UpdatePlanArgs
+from .models import FinishArgs, PlanDecision, UpdatePlanArgs, plan_validation_errors
 from .checks import Access, Evidence, point, record_step
 from .planner import Planner
 from .coordinate_guard import incomplete_coordinate_navigation
@@ -515,6 +518,13 @@ class AgentRuntime:
                 f"Skill {skill_name} 之前返回 {previous}，本轮已阻止重复执行以避免重复副作用。请先核对只读状态并向玩家报告；需要重试时开始新的指令轮次。")
         elif self.skill_manager is None:
             result = self._failure("execute_skill", "SKILLS_NOT_CONFIGURED", "Skill 系统尚未就绪。")
+        elif (skill_name == "register_containers"
+              and (arguments.get("arguments") or {}).get("action", "scan") == "scan"
+              and not self._explicit_container_registration(request.message)):
+            result = self._failure(
+                "execute_skill", "CLARIFICATION_REQUIRED",
+                "当前指令没有明确要求登记或记住箱子。整理物品前请先说明要整理什么、目标箱子在哪里；只读发现附近箱子不代表授权登记。",
+            )
         else:
             try:
                 skill_name = arguments["skill"]
@@ -613,6 +623,19 @@ class AgentRuntime:
                 note = "已有部分原料投入熔炉，没有撤回。"
             return f"这次检查后还缺：{shortage}。{note}我先停下来，等你补充材料或告诉我下一步怎么做。"
         return None
+
+    @staticmethod
+    def _explicit_container_registration(message: str) -> bool:
+        """Container scan writes persistent memory and needs explicit user intent."""
+        if not isinstance(message, str):
+            return False
+        return bool(re.search(
+            r"(?<!已)(?:登记|记住|记录)(?:一下|下|好)?(?:附近|周围|这些|所有)?(?:的)?(?:箱子|箱|容器)|"
+            r"(?:扫描|盘点)(?:一下|下)?(?:附近|周围|这些|所有)?(?:的)?(?:箱子|箱|容器)|"
+            r"(?:看看|查看|检查).{0,10}(?:箱子|箱|容器).{0,8}(?:分类|分别存|用途)|"
+            r"箱子分类|箱子分别存放什么",
+            message,
+        ))
 
     @staticmethod
     def _outcome_note(name: str, result: dict) -> str | None:
@@ -747,8 +770,25 @@ class AgentRuntime:
             for step in update.steps:
                 step.status = "pending"
             plan = PlanDecision(mode="plan", goal=goal, steps=update.steps, outcome=outcome)
-        except Exception:
+        except ValidationError as error:
             result = self._failure("update_plan", "INVALID_ARGUMENT", "update_plan 参数无效。")
+            result["error"]["message"] = (
+                "计划字段结构不符合 Schema；每个步骤的 verify_inventory 只能是单个对象或省略，"
+                "outcome.verify_inventory 才是对象列表。请按字段诊断修正。"
+            )
+            result["error"]["details"] = {"fields": plan_validation_errors(error)}
+            await self._record_assistant(memory_turn, None, [call.model_dump()])
+            await self._record_tool_result(memory_turn, call.id, "update_plan", result)
+            messages.append({"role": "assistant", "content": None, "tool_calls": [call.model_dump()]})
+            messages.append({"role": "tool", "tool_call_id": call.id,
+                             "content": json.dumps(result, ensure_ascii=False)})
+            return True
+        except ValueError as error:
+            reason = str(error)
+            message = ("计划引用了当前未注册的 Skill。" if reason == "unknown skill" else
+                       "没有玩家改目标的插话时，不能更改原任务的最终完成条件。" if reason == "cannot replace original success criteria" else
+                       "update_plan 参数无效，请按当前工具 Schema 修正。")
+            result = self._failure("update_plan", "INVALID_ARGUMENT", message)
             await self._record_assistant(memory_turn, None, [call.model_dump()])
             await self._record_tool_result(memory_turn, call.id, "update_plan", result)
             messages.append({"role": "assistant", "content": None, "tool_calls": [call.model_dump()]})
