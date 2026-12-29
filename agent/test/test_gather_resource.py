@@ -38,6 +38,8 @@ class GatheringNode(MockNode):
         self.changed = False
         self.pending_drop = 0
         self.missing_count = 0
+        self.optional_drop = False
+        self.empty_drops = 0
 
     def world(self):
         world = super().world()
@@ -63,6 +65,8 @@ class GatheringNode(MockNode):
             data.update(ambiguous=self.ambiguous, candidates=[{"kind": args["kind"], "name": resolved}])
         elif name == "inspect_mining_sources":
             data.update(available=self.source_available, sources=[] if self.source_mismatch or not self.source_available else [{"name": self.block_name}], truncated=False)
+            if self.optional_drop:
+                data["sources"][0]["optionalDrop"] = True
         elif name == "nearby_entities":
             data.update(available=True, truncated=False, items=([{"id": 900, "itemName": self.item_name,
                 "itemCount": 1, "position": {"x": 2, "y": 64, "z": 0}}] if self.item_entity_visible else []))
@@ -100,7 +104,9 @@ class GatheringNode(MockNode):
             else:
                 if not self.fake_removal:
                     self.blocks = [b for b in self.blocks if b["position"] != args["position"]]
-                    if self.auto_pickup:
+                    if self.empty_drops:
+                        self.empty_drops -= 1
+                    elif self.auto_pickup:
                         self.inventory[self.item_name] = self.inventory.get(self.item_name, 0) + 1
                     else:
                         self.pending_drop += 1
@@ -153,7 +159,7 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         return [name for name, _ in self.node.calls]
 
     async def test_registry_and_strict_parameters(self):
-        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein", "chop_tree", "register_containers", "withdraw_items", "deposit_items"])
+        self.assertEqual([s["name"] for s in self.registry.list()], ["explore_and_find", "gather_resource", "craft_item", "smelt_item", "mine_vein", "chop_tree", "register_containers", "withdraw_items", "deposit_items", "build_house"])
         for args in ({"count": 0}, {"count": 257}, {"count": True}, {"count": "2"}, {"search_radius": 17},
                      {"max_blocks": 65}, {"resource": "\n"}, {"block_name": ""}, {"shell": "run"}):
             with self.subTest(args=args), self.assertRaises(LLMError):
@@ -170,6 +176,27 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.names().count("mine_block"), 2)
         self.assertEqual(self.names().count("collect_item"), 2)
         self.assertTrue(result["verification"]["verified"])
+
+    async def test_optional_drop_skips_only_confirmed_empty_attempts(self):
+        self.node.optional_drop = self.node.auto_pickup = True
+        self.node.empty_drops = 2
+        result = await self.finish({"count": 1})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(self.names().count("mine_block"), 3)
+        self.assertEqual(result["data"]["current_count"], 1)
+        self.assertNotIn("clear_path", self.names())
+        self.assertNotIn("collect_item", self.names())
+
+    async def test_optional_drop_max_blocks_and_uncertain_result(self):
+        self.node.optional_drop = True
+        self.node.empty_drops = 3
+        result = await self.finish({"max_blocks": 1})
+        self.assertEqual(result["error"]["code"], "RESOURCE_INSUFFICIENT")
+        self.assertEqual(self.names().count("mine_block"), 1)
+        self.node.uncertain_mining = True
+        result = await self.finish(request_id="uncertain")
+        self.assertEqual(result["status"], "uncertain")
+        self.assertEqual(self.names().count("mine_block"), 2)
 
     async def test_already_enough_never_moves_or_mines(self):
         self.node.inventory["oak_log"] = 2

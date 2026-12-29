@@ -35,6 +35,11 @@ class SkillRoutingContractTests(unittest.TestCase):
         visible = {item["function"]["name"]: item["function"] for item in tools}
         self.assertNotIn("craft_item", visible)
         self.assertNotIn("find_block", visible)
+        self.assertNotIn("build_house_batch", visible)
+        self.assertEqual(routes["build_house_batch"], "build_house")
+        self.assertIn("inspect_house_site", visible)
+        for name in ("goto_position", "find_interaction_positions"):
+            self.assertNotIn("canopy_descent", visible[name]["parameters"]["properties"])
         self.assertEqual(routes["craft_item"], "craft_item")
         self.assertEqual(routes["find_block"], "explore_and_find")
         for name in ("place_block", "mine_block", "find_entity", "follow_player", "stop_movement",

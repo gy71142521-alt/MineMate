@@ -101,6 +101,18 @@ class LLMClientTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payload["messages"][0]["content"], "planner")
         self.assertNotIn("tools", payload)
 
+    async def test_flash_short_planning_only_for_official_provider(self):
+        for host, model, expected in (("api.deepseek.com", "deepseek-flash", True),
+                                      ("api.deepseek.com", "other", False),
+                                      ("api.deepseek.com.example.org", "deepseek-flash", False)):
+            def respond(request):
+                payload = json.loads(request.content)
+                self.assertEqual(payload.get("thinking"), {"type": "disabled"} if expected else None)
+                self.assertEqual(payload["max_tokens"], 2000)
+                return httpx.Response(200, json=completion('{"mode":"direct"}'))
+            settings = replace(llm_settings(), llm_base_url=f"https://{host}/v1", llm_model=model)
+            await LLMClient(settings, httpx.MockTransport(respond)).plan([], [], system_prompt="planner")
+
     async def test_plan_failure_diagnostics_do_not_expose_model_content(self):
         examples = [(completion('{"secret":"unit-test-secret"}', "length"), "PLAN_OUTPUT_LIMIT"),
                     (completion("unit-test-secret invalid JSON"), "PLAN_JSON"),

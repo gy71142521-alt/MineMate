@@ -18,26 +18,29 @@ function inspect(ctx, a) {
   ensure(reference.boundingBox === 'block', 'INVALID_REFERENCE', '参照方块必须提供可靠的实体支撑。');
   ensure(!/chest|barrel|furnace|crafting_table|shulker|door|button|lever|bed$/.test(reference.name), 'INTERACTIVE_REFERENCE', '参照方块会触发交互，请选择普通实体方块。');
   for (const entity of Object.values(ctx.bot.entities ?? {})) {
-    if (!entity?.isValid || !entity.position) continue;
+    // 短草掉落的种子等物品没有实体碰撞箱。仍检查玩家、生物以及载具。
+    if (!entity?.isValid || !entity.position || entity.name === 'item') continue;
     const p = entity.position;
     ensure(!(Math.abs(p.x - (a.position.x + 0.5)) < 0.8 && Math.abs(p.z - (a.position.z + 0.5)) < 0.8 && p.y < a.position.y + 1 && p.y + (entity.height ?? 1.8) > a.position.y), 'ENTITY_COLLISION', '目标位置可能与实体碰撞。');
   }
   return { reference, direction };
 }
+async function place(ctx, a) {
+  inspect(ctx, a);
+  const item = itemByName(ctx.bot, a.block_name);
+  if (ctx.bot.heldItem !== item) await ctx.step(() => ctx.bot.equip(item, 'hand'));
+  const { reference, direction } = inspect(ctx, a);
+  await ctx.step(() => ctx.bot.placeBlock(reference, direction));
+  const actual = ctx.bot.blockAt(vector(a.position));
+  return state(actual?.name === a.block_name ? 'completed' : 'uncertain', { position: a.position, actualBlock: actual?.name ?? null });
+}
 function registerBuilding(registry) {
   require('./pillar').registerPillar(registry);
+  require('./house')(registry, place);
   registry.register({ name: 'inspect_placement', description: '仅用于建造/放置前检查空位置、支撑面与碰撞；不是挖掘或查询已有方块的工具，查已有方块用 inspect_block。', parameters, mutates: false,
     execute(ctx, a) { inspect(ctx, a); return state('completed', { placeable: true, position: a.position }); } });
   registry.register({ name: 'place_block', description: '在明确坐标放置单个方块，不能覆盖方块或实体。', parameters,
-    async execute(ctx, a) {
-      inspect(ctx, a);
-      const item = itemByName(ctx.bot, a.block_name);
-      await ctx.step(() => ctx.bot.equip(item, 'hand'));
-      const { reference, direction } = inspect(ctx, a);
-      await ctx.step(() => ctx.bot.placeBlock(reference, direction));
-      const actual = ctx.bot.blockAt(vector(a.position));
-      return state(actual?.name === a.block_name ? 'completed' : 'uncertain', { position: a.position, actualBlock: actual?.name ?? null });
-    }
+    execute: place
   });
 }
 module.exports = registerBuilding;

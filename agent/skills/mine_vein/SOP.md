@@ -1,5 +1,9 @@
 # 矿脉采集作业流程
 
+接近交互站位使用 `goto_position(arrival_range=0,wait_seconds=3)`。未在三秒内完成时只等待原导航任务，沿用执行器的有界轮询。
+
+后续回程由玩家另行要求。过长的已验证矿脉回执在会话中尽量保留 `historical_shafts`，仅包括进入阶段实际挖出的连续竖列（至少 3 格，最多 8 列）。这些历史坐标只用来定位。回程须复查维度、现有通道、支撑和可用垫块，禁止把历史记录当作当前可通行的证据。
+
 1. 复用SkillManager/TaskManager的参数校验、执行槽、租约、心跳及调用账本。读取起点、维度、背包；运行时解析resource。quantity已有库存达标立即独立核验，不挖矿。
 2. inspect_mining_sources读取实际来源；find_block找已加载矿石，region不要求种子可见或暴露。指定种子也经区域工具复查名称。block_name/tool_name通过运行时解析，Node负责采集资格。adjacent仍复用原inspect_vein筛选。
 3. region默认流程用inspect_excavation_region按外壳扩张识别包围盒（包括已加载埋藏方块）。保存bounds、目标数、体积、complete。complete=false停止；whole_vein还预检矿石/填充清障预算。

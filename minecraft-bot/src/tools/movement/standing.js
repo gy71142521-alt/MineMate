@@ -12,6 +12,7 @@ module.exports = function registerStanding(registry) {
     parameters: object({
       position: describe(position, '要接近/交互的目标方块整数坐标 {x,y,z}。'),
       radius: describe(number(1, 4, true), '目标周围候选站位搜索半径（1-4 格，默认 3）。'),
+      canopy_descent: describe({ type: 'boolean' }, '砍树时考虑从树叶向安全地面最多下降3格的候选路线。'),
       max_results: describe(number(1, 16, true), '最多返回候选站位数（1-16，默认 8）；候选不保证路径可达。'),
     }, ['position']),
     execute(ctx, a) {
@@ -60,6 +61,10 @@ module.exports = function registerStanding(registry) {
       let probed = 0;
       if (candidates.length && typeof search === 'function' && bot.pathfinder.movements) {
         const movements = createSafeMovements(bot);
+        if (a.canopy_descent && origin.y < bot.entity.position.y &&
+            bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name.endsWith('_leaves')) {
+          movements.setCanopyDescent(true);
+        }
         for (const candidate of candidates.slice(0, 6)) {
           ctx.check();
           const p = candidate.position;

@@ -26,6 +26,8 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
     """
     names = {item["name"] for item in skill_definitions}
     replacements = {}
+    if "build_house" in names:
+        replacements["build_house_batch"] = "build_house"
     if "craft_item" in names:
         replacements["craft_item"] = "craft_item"
     if "explore_and_find" in names:
@@ -55,6 +57,8 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
         definition = deepcopy(original)
         function = definition["function"]
         name = function["name"]
+        if "chop_tree" in names and name in {"goto_position", "find_interaction_positions"}:
+            function.get("parameters", {}).get("properties", {}).pop("canopy_descent", None)
         if name in replacements:
             if name != "smelt_item":
                 continue

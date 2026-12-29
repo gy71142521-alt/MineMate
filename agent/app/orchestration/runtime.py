@@ -18,6 +18,7 @@ from pydantic import ValidationError
 
 from .. import diagnostics
 from ..config import Settings
+from ..execution.manager import ExecutionError, inventory_counts
 from ..intent import MessageRequest, redact
 from ..llm_client import LLMClient, LLMError
 from ..memory.manager import MemoryManager, MemoryTurn
@@ -39,6 +40,33 @@ from .tools import CONTROL_TOOL_NAMES, FINISH_TOOL, UPDATE_PLAN_TOOL, SINGLE_CON
 from skills import SkillManager, SkillRequest
 
 logger = logging.getLogger("minemate.orchestration")
+
+
+def skill_observation(result: dict) -> dict:
+    """保留逐步状态、真实错误及独立验收，避免向模型重复发送每次调用的两份世界快照。"""
+    data = result.get("data") or {}
+    steps = data.get("steps")
+    if not steps:
+        return result
+    summary = []
+    for step in steps:
+        detail = {key: step[key] for key in ("tool", "status") if key in step}
+        receipt = step.get("result") or {}
+        error = receipt.get("error") or (receipt.get("data") or {}).get("error")
+        if error:
+            detail["error"] = error
+        summary.append(detail)
+    observation = {**data, "steps": summary}
+    verification = data.get("verification") or {}
+    if verification.get("verified") is True:
+        try:
+            before = inventory_counts(verification.get("before"))
+            after = inventory_counts(verification.get("after"))
+        except ExecutionError:
+            pass  # 旧回执没有可用快照时不推断剩余量。
+        else:
+            observation["inventory_after"] = {name: after.get(name, 0) for name in sorted(before.keys() | after.keys())}
+    return {**result, "data": observation}
 
 
 @dataclass
@@ -438,6 +466,8 @@ class AgentRuntime:
         state.tool_calls += 1
         if state.bot_unavailable and name in state.mutating_tools:
             return self._failure(name, "BOT_NOT_READY", "当前任务已确认Bot未连接，未执行后续游戏修改；请结束本轮并等待重新连接后再试。")
+        if name == "goto_position" and arguments.get("canopy_descent") and "chop_tree" in state.skill_names:
+            return self._failure(name, "SKILL_REQUIRED", "树冠下降仅供砍树技能接近树根。")
         if name == "goto_position" and incomplete_coordinate_navigation(request.message):
             logger.info("[Runtime] 坐标导航前置校验拒绝 tool=goto_position reason=INCOMPLETE_COORDINATES")
             return self._failure(name, "INCOMPLETE_COORDINATES", "坐标导航必须提供完整的X、Y、Z三个坐标；当前指令信息不足，未启动移动。请先询问玩家补齐坐标。")
@@ -599,7 +629,7 @@ class AgentRuntime:
         await self._record_tool_result(memory_turn, call.id, "execute_skill", result)
         messages.append({"role": "assistant", "content": None, "tool_calls": payload})
         messages.append({"role": "tool", "tool_call_id": call.id,
-                         "content": json.dumps(result, ensure_ascii=False)})
+                         "content": json.dumps(skill_observation(result), ensure_ascii=False)})
         await self._observe(state, result, "execute_skill", fingerprint)
         if state.plan:
             data = result.get("data") or {}

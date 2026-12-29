@@ -136,7 +136,7 @@ def record_step(plan: PlanDecision, result: dict) -> None:
 
 # 兼容旧 Planner 或不可用时的保守兜底。这里只判断是否需要动作凭证，
 # 不解析物品、数量或改写调用参数。
-_ACTION = re.compile(r"合成|制作|做[一0-9个把]|去做|造[一0-9个把]|采集|收集|砍|挖|入库|出库|拿取|取出|丢给|丢出|丢弃|放置|拾取|捡起|熔炼|烧炼|前往|跟随|跳一|攻击|"
+_ACTION = re.compile(r"合成|制作|做[一0-9个把]|去做|造[一0-9个把]|[盖建搭].{0,10}(?:房|小屋|火柴盒)|采集|收集|砍|挖|入库|出库|拿取|取出|丢给|丢出|丢弃|放置|拾取|捡起|熔炼|烧炼|前往|跟随|跳一|攻击|"
                      r"\b(craft|mine|gather|smelt|collect|make|drop|withdraw|deposit|place|attack|jump|follow)\b", re.I)
 
 
@@ -174,6 +174,9 @@ class Evidence:
             self.idle = 0
             return
         complete = result.get("success") is True and data.get("status", "completed") == "completed"
+        if name == "excavate_region_batch":
+            reached = data.get("entryReached") if data.get("phase") == "enter" else data.get("done")
+            complete = complete and not data.get("error") and reached is True
         self.idle += 1
         if name == "execute_skill":
             complete = complete and (data.get("verification") or {}).get("verified") is True
@@ -208,7 +211,7 @@ class Evidence:
             return
         if mutates or name == "get_movement_task":
             self.actions.add(name)
-            if name in {"place_block", "drop_item", "deposit_items"}:
+            if name in {"place_block", "drop_item", "deposit_items", "build_house"}:
                 self.inferred = None  # A planned handoff can consume previously crafted items.
             if not self.goal.verify_inventory or name not in {"set_sprint", "set_sneak", "goto_position",
                     "get_movement_task", "stop_movement", "jump", "follow_player", "explore_and_find"}:

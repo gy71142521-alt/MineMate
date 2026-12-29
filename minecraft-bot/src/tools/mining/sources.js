@@ -9,10 +9,21 @@ function dropId(value) {
   return Number.isInteger(drop) ? drop : Number.isInteger(drop?.id) ? drop.id : null;
 }
 
+// 1.21 的短草已改名，部分版本的 blockLoot 仍用 grass。仅开放有掉落记录的草，
+// 不把通用战利品表里的附魔、容器等条件掉落当作日常可采集来源。
+function grassSeeds(bot, name) {
+  if (!['grass', 'short_grass', 'tall_grass'].includes(name)) return false;
+  const loot = bot.registry.blockLoot;
+  const entry = loot?.[name] ?? (name === 'short_grass' ? loot?.grass : null);
+  return entry?.drops?.some(d => d.item === 'wheat_seeds' && d.dropChance > 0) === true;
+}
+
 function possibleDrops(bot, block) {
   const drops = bot.registry?.blocksByName?.[block.name]?.drops;
   if (!Array.isArray(drops)) return [];
-  return [...new Set(drops.map(drop => bot.registry.items?.[dropId(drop)]?.name).filter(Boolean))].slice(0, 16);
+  const names = drops.map(drop => bot.registry.items?.[dropId(drop)]?.name).filter(Boolean);
+  if (grassSeeds(bot, block.name)) names.push('wheat_seeds');
+  return [...new Set(names)].slice(0, 16);
 }
 
 module.exports = function registerMiningSources(registry) {
@@ -35,6 +46,14 @@ module.exports = function registerMiningSources(registry) {
       for (const [name, block] of entries) {
         if (!Array.isArray(block?.drops)) continue;
         known = true;
+        if (a.item_name === 'wheat_seeds') {
+          if (grassSeeds(bot, name)) {
+            sources.push({ name, optionalDrop: true });
+            continue;
+          }
+          // 未指定来源时不把玩家种的小麦当作草来打。
+          if (!a.block_name) continue;
+        }
         if (block.drops.some((drop) => dropId(drop) === item.id)) sources.push({ name });
       }
       sources.sort((a, b) => a.name.localeCompare(b.name));

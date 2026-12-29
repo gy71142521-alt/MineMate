@@ -261,7 +261,7 @@ class RegionVein(_MineVein):
                         if stand["y"] > point["y"]:
                             continue
                         try:
-                            await self.call("goto_position", {**{a: math.floor(stand[a]) for a in stand}, "arrival_range": 0, "wait_seconds": 0})
+                            await self.call("goto_position", {**{a: math.floor(stand[a]) for a in stand}, "arrival_range": 0, "wait_seconds": 3})
                         except ExecutionError as error:
                             if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED"}:
                                 raise

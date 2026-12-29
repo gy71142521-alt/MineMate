@@ -296,7 +296,8 @@ class TaskManager:
         data = result.get("data") or {}
         error_code = (result.get("error") or {}).get("code", "TOOL_FAILED")
         logger.info("[Execution] 工具调用完成 task=%s tool=%s request_id=%s success=%s status=%s error=%s elapsed_ms=%d",
-                    record["task_id"], name, request_id, result["success"], data.get("status"), error_code,
+                    record["task_id"], name, request_id, result["success"], data.get("status"),
+                    error_code if not result["success"] else "-",
                     int((time.monotonic() - call_started) * 1000))
         if not result["success"] or data.get("status") in ("uncertain", "failed", "cancelled"):
             # 只读诊断工具失败不会造成未确认副作用；允许 Skill 回退到名称搜索或背包核验。

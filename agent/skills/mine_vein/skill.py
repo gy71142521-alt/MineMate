@@ -166,7 +166,7 @@ class _MineVein(_Gather):
             elif action == "move":
                 self.progress("approaching_ore" if purpose == "mine" else "approaching_drop")
                 goal = position(step.get("position"))
-                await self.call("goto_position", {**goal, "wait_seconds": 0, "arrival_range": 0})
+                await self.call("goto_position", {**goal, "wait_seconds": 3, "arrival_range": 0})
             else:
                 raise ExecutionError("INVALID_MINING_ROUTE")
             self.data["route_history"] = [*self.data["route_history"], {"action": action, "target": target,

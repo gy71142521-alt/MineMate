@@ -149,6 +149,22 @@ class ChopTreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(a.get("scaffold_block") == "oak_log" for n, a in self.node.calls if n == "terrain_step" and a["direction"] == "up"))
         self.assertTrue(result["verification"]["verified"])
 
+    async def test_canopy_approach_navigates_and_rechecks_before_entering(self):
+        self.node.location["y"] += 6
+        result = await self.finish()
+        self.assertTrue(result["success"], result)
+        names = self.names()
+        self.assertLess(names.index("goto_position"), names.index("inspect_block"))
+        self.assertLess(names.index("inspect_block"), names.index("excavate_region_batch"))
+        self.assertTrue(next(args for n, args in self.node.calls if n == "goto_position")["canopy_descent"])
+
+    async def test_no_stand_on_steep_terrain_never_excavates_blindly(self):
+        self.node.location["y"] += 6
+        self.node.no_stands = True
+        result = await self.finish()
+        self.assertEqual(result["error"]["code"], "TREE_NO_SAFE_APPROACH")
+        self.assertNotIn("excavate_region_batch", self.names())
+
     async def test_short_tree_needs_no_scaffold_and_existing_inventory_is_not_goal_credit(self):
         self.node.trunk = self.node.trunk[:4]
         self.node.blocks = copy.deepcopy(self.node.trunk)

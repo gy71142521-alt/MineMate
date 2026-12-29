@@ -40,6 +40,15 @@ test('采集来源支持模组数字及对象掉落格式，限制数量并标�
   f.tools.dispose();
 });
 
+test('1.21.4 小麦种子使用注册表草类概率掉落，默认排除小麦，允许显式检查作物', async () => {
+  const f = fixture();
+  const { data } = await f.run({ item_name: 'wheat_seeds' });
+  assert.deepEqual(data.sources, [{ name: 'short_grass', optionalDrop: true }, { name: 'tall_grass', optionalDrop: true }]);
+  const explicit = await f.run({ item_name: 'wheat_seeds', block_name: 'wheat' });
+  assert.deepEqual(explicit.data.sources, [{ name: 'wheat' }]);
+  f.tools.dispose();
+});
+
 test('错误来源不伪造掉落，拒绝未知资源与非法参数', async () => {
   const f = fixture();
   assert.deepEqual((await f.run({ item_name: 'diamond', block_name: 'dirt' })).data.sources, []);

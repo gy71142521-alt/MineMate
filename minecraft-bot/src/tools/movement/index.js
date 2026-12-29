@@ -13,8 +13,32 @@ const LIMITS = Object.freeze({
   worldBorder: 29999984
 });
 
+// Pathfinder 2.4 在实体地面先比较支撑块 Y，在水中则直接返回落脚格。
+// 统一用实际脚部坐标限制一级下坡，避免正常楼梯下不去或落入较深的水。
+class SafeMovements extends Movements {
+  setCanopyDescent(enabled) {
+    this.maxDropDown = enabled ? 4 : 2;
+    this.canopyDescent = enabled;
+  }
+
+  getLandingBlock(node, direction) {
+    const landing = super.getLandingBlock(node, direction);
+    if (!landing || node.y - landing.position.y <= 1) return landing;
+    if (!this.canopyDescent || node.y - landing.position.y > 3 || landing.liquid || !landing.safe) return null;
+    const from = this.getBlock(node, 0, -1, 0);
+    const ground = this.getBlock(landing.position, 0, -1, 0);
+    if (!from.name?.endsWith('_leaves') || !/^(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|stone|\w+_leaves)$/.test(ground.name)) return null;
+    if (!ground.shapes?.some(s => s.length === 6 && s.every((v, i) => v === (i < 3 ? 0 : 1)))) return null;
+    for (let y = landing.position.y; y <= node.y; y++) {
+      const b = this.getBlock(node, direction.x, y - node.y, direction.z);
+      if (!b.safe || b.liquid || !['air', 'cave_air', 'short_grass', 'tall_grass'].includes(b.name)) return null;
+    }
+    return landing;
+  }
+}
+
 function createSafeMovements(bot) {
-  const movements = new Movements(bot);
+  const movements = new SafeMovements(bot);
   movements.canDig = false;
   movements.scafoldingBlocks = [];
   movements.allow1by1towers = false;
@@ -22,7 +46,7 @@ function createSafeMovements(bot) {
   movements.allowParkour = false;
   movements.allowFreeMotion = false;
   movements.canOpenDoors = false;
-  movements.maxDropDown = 1;
+  movements.setCanopyDescent(false);
   movements.infiniteLiquidDropdownDistance = false;
   return movements;
 }
@@ -84,6 +108,7 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
     // 必须先清除任务再触发插件事件，避免同步的 goal_updated 误判任务。
     task = null;
     if (previous) {
+      if (previous.canopyDescent) bot.pathfinder?.movements?.setCanopyDescent?.(false);
       clearInterval(previous.timer);
       remember(previous, 'cancelled', '移动任务已取消或被替换。');
     }
@@ -183,6 +208,7 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
     task = current;
     remember(current, 'running');
     try {
+      if (current.canopyDescent) bot.pathfinder.movements.setCanopyDescent(true);
       bot.pathfinder.setGoal(goal, type === 'follow');
       controls.applyModes();
       current.timer = setInterval(() => watch(current), LIMITS.checkInterval);
@@ -234,7 +260,9 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
     if (distance(bot.entity.position, target) > options.maxDistance) {
       return result(false, 'out_of_range', `目标超出本次导航范围（${options.maxDistance} 格），请缩短距离或调整 PATHFINDER_MAX_DISTANCE。`, username);
     }
-    return start(username, 'goto', new GoalNear(target.x, target.y, target.z, arrivalRange), { target }, "好，我过去。");
+    const canopyDescent = navigation.canopyDescent === true && target.y < bot.entity.position.y &&
+      bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name.endsWith('_leaves');
+    return start(username, 'goto', new GoalNear(target.x, target.y, target.z, arrivalRange), { target, canopyDescent }, "好，我过去。");
   }
 
   function stop(username) {

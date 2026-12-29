@@ -15,6 +15,10 @@ from .prompts import planner_system
 logger = logging.getLogger("minemate.orchestration.planner")
 
 
+class UnavailableSkill(ValueError):
+    """规划引用了当前模型视图没有注册的技能。"""
+
+
 class Planner:
     def __init__(self, llm: LLMClient, *, enabled: bool = True, max_attempts: int = 2):
         self.llm = llm
@@ -47,7 +51,7 @@ class Planner:
                 available = {name for tool in summaries for name in tool.get("skills", [])}
                 routes = [decision.outcome.required_skill, *(step.skill for step in decision.steps)]
                 if any(route and route not in available for route in routes):
-                    raise ValueError("plan references unavailable skill")
+                    raise UnavailableSkill()
                 for step in decision.steps:
                     step.status = "pending"
                 logger.info("[Planner] mode=%s steps=%d attempt=%d",
@@ -56,6 +60,8 @@ class Planner:
             except (LLMError, ValueError, TypeError, KeyError) as error:
                 if isinstance(error, ValidationError):
                     feedback = {"reason": "PLAN_SCHEMA", "errors": plan_validation_errors(error)}
+                elif isinstance(error, UnavailableSkill):
+                    feedback = {"reason": "PLAN_UNKNOWN_SKILL", "available_skills": sorted(available)}
                 elif isinstance(error, LLMError) and error.code == "LLM_INVALID_PLAN" and error.diagnostics:
                     feedback = error.diagnostics
                 else:

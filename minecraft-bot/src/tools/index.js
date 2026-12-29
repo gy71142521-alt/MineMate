@@ -24,6 +24,7 @@ function createToolSystem(bot, options = {}) {
       y: describe(number(-2048, 2047), '目标脚部方块 Y 坐标；必须当前维度有效。'),
       z: describe(number(-29999984, 29999984), '目标脚部方块 Z 坐标；世界坐标，导航时会向下取整。'),
       wait_seconds: describe(number(0, 15), '本次调用最多等待多少秒（0-15，默认 15）；0 表示立即返回 pending/completed，不等待到达。'),
+      canopy_descent: describe({ type: 'boolean' }, '砍树时从树冠接近低处树根，允许树叶向安全实地最多下降3格，默认关闭。'),
       arrival_range: describe(number(0, 2), '到达半径（0-2，默认 2）；0 表示必须站进目标脚部方块，且脚部/头部必须为空气，用于精确交互站位。'),
     }, ['x', 'y', 'z']), movement: true, compatibleControls: true,
     execute: navigate });

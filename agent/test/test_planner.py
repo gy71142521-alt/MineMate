@@ -54,6 +54,18 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(summary["skills"], [skill["name"] for skill in skills])
         self.assertLessEqual(len(summary["description"]), 240)
 
+    async def test_retry_lists_registered_skills_without_repeating_model_text(self):
+        planner, llm = self.planner([
+            {"mode": "direct", "outcome": {"required_skill": "private_wrong_name"}},
+            {"mode": "direct", "outcome": {"required_skill": "build_house"}},
+        ])
+        decision = await planner.decide([], [execute_skill_tool(create_skill_registry().list())])
+        self.assertEqual(decision.outcome.required_skill, "build_house")
+        feedback = llm.plan.await_args_list[1].args[0][-1]["content"]
+        self.assertIn("PLAN_UNKNOWN_SKILL", feedback)
+        self.assertIn("build_house", feedback)
+        self.assertNotIn("private_wrong_name", feedback)
+
     async def test_truncated_plan_retries_with_bounded_larger_budget(self):
         error = LLMError(502, "LLM_INVALID_PLAN", "bad plan", diagnostics={"reason": "PLAN_OUTPUT_LIMIT"})
         planner, llm = self.planner([error, {"mode": "direct", "reason": "short"}])

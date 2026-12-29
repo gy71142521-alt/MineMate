@@ -4,6 +4,7 @@ from .craft_item import CraftItem
 from .smelt_item import SmeltItem
 from .mine_vein import MineVein
 from .chop_tree import ChopTree
+from .build_house import BuildHouse
 from .registry import SkillRegistry
 from .register_containers import RegisterContainers
 from .withdraw_items import WithdrawItems
@@ -23,4 +24,5 @@ def create_skill_registry(container_store: ContainerStore | None = None, *, cont
     registry.register(RegisterContainers(container_store, container_world_id))
     registry.register(WithdrawItems(container_store, container_world_id))
     registry.register(DepositItems(container_store, container_world_id))
+    registry.register(BuildHouse())
     return registry

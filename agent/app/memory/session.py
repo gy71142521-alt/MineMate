@@ -444,12 +444,48 @@ class Session:
         }
 
 
+def _mining_history(result: dict[str, Any]) -> dict | None:
+    """从本次已验证的真实开挖记录提取连续竖列，供后续回程复查。绝不把旧记录视为当前通路。"""
+    data = result.get("data") or {}
+    if (result.get("tool") != "execute_skill" or not isinstance(data, dict)
+            or data.get("skill") != "mine_vein" or data.get("status") != "completed"
+            or not isinstance(data.get("verification"), dict) or data["verification"].get("verified") is not True
+            or not isinstance(data.get("steps"), list) or not isinstance(data.get("data"), dict)):
+        return None
+    details = data.get("data") or {}
+    columns: dict[tuple[int, int], set[int]] = {}
+    for step in data["steps"]:
+        if (not isinstance(step, dict) or step.get("tool") != "excavate_region_batch"
+                or step.get("status") != "completed" or not isinstance(step.get("result"), dict)):
+            continue
+        batch = step["result"].get("data")
+        if not isinstance(batch, dict) or batch.get("phase") != "enter" or not isinstance(batch.get("dugBlocks"), list):
+            continue
+        for block in batch["dugBlocks"]:
+            p = block.get("position") if isinstance(block, dict) else None
+            if isinstance(p, dict) and all(type(p.get(axis)) is int for axis in "xyz"):
+                columns.setdefault((p["x"], p["z"]), set()).add(p["y"])
+    shafts = [{"x": x, "z": z, "bottom_y": min(ys), "exit_y": max(ys) + 1}
+              for (x, z), ys in columns.items() if len(ys) >= 3 and max(ys) - min(ys) + 1 == len(ys)]
+    return {"skill": "mine_vein", "verified": True,
+            **{k: details[k] for k in ("origin", "entry_position", "dimension", "item_name", "collected",
+                                        "current_count", "mode", "completion_scope") if k in details},
+            "historical_shafts": shafts[:8]}
+
+
 def _tool_result_text(result: dict[str, Any], maximum: int) -> str:
     try:
         text = json.dumps(result, ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError, RecursionError):
         text = str(result)
     if maximum > 0 and len(text) > maximum:
+        if isinstance(result, dict):
+            history = _mining_history(result)
+            if history is not None:
+                compact = json.dumps({"_truncated": True, "original_chars": len(text),
+                                      "mining_history": history}, ensure_ascii=False)
+                if len(compact) <= maximum:
+                    return compact
         # Keep the JSON transport valid while retaining a useful head.
         return json.dumps({
             "_truncated": True,

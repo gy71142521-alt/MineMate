@@ -122,6 +122,11 @@ function createRegistry(bot, { movement, perception, ownerUsername = '', logger 
         check();
         const data = await definition.execute(ctx, args);
         check();
+        if (context.leaseId && data.status === 'completed' && !data.error) {
+          // 只发布已结算的原始动作，查询回执不会重复发出。聊天失败不得改变动作回执。
+          try { bot.emit?.('minemateProgress', { username, name, args, data }); }
+          catch { logger.error('[Tools] 游戏进度通知失败。'); }
+        }
         if (definition.movement && data.status === 'pending') pendingMovement = { requestId, taskId: movement?.getState?.().taskId, leaseId: context.leaseId };
         return { success: true, tool: name, data, error: null };
       } finally {

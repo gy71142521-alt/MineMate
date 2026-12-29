@@ -518,6 +518,22 @@ test('工作台打开验证类型并关闭，错误及取消后迟到窗口也�
   f.tools.cancel('Steve'); assert.equal((await pending).error.code, 'CANCELLED');
   release(); await new Promise(setImmediate); assert.equal(closed(), 3); assert.equal(f.bot.currentWindow, null);
 });
+test('背包合成等待服务端同步，第一轮产出不符不能继续提交第二轮', async () => {
+  const f = fixture(), item = f.addItem('stick', 0);
+  const actions = [];
+  f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 } }];
+  f.bot.craft = async () => { actions.push('craft'); item.count += 4; };
+  f.bot._syncWindow = async win => {
+    assert.equal(win, f.bot.inventory);
+    actions.push('sync');
+    item.count = 0;
+  };
+  const result = await f.run('craft_item', { item_name: 'stick', count: 8 });
+  assert.deepEqual(actions, ['craft', 'sync']);
+  assert.equal(result.data.status, 'uncertain');
+  assert.equal(result.data.actualIncrease, 0);
+});
+
 test('合成区分无配方与材料不足，并验证真实产物数量', async () => {
   const f = fixture(); const item = f.addItem('stick', 0);
   f.bot.recipesAll = () => [];

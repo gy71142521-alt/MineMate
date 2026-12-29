@@ -34,9 +34,10 @@ async function navigate(ctx, args) {
       ensure(feet && feet.boundingBox === 'empty', 'TARGET_OCCUPIED', '目标脚部位置被方块占用，不能直接导航进去；先挖开或换站位。');
       ensure(head && head.boundingBox === 'empty', 'TARGET_OCCUPIED', '目标位置头部空间不足，不能直接导航进去。');
     }
-    started = args.arrival_range === undefined
+    started = args.arrival_range === undefined && !args.canopy_descent
       ? movement.goTo(username, args.x, args.y, args.z)
-      : movement.goTo(username, args.x, args.y, args.z, { arrivalRange: args.arrival_range });
+      : movement.goTo(username, args.x, args.y, args.z, { arrivalRange: args.arrival_range,
+          ...(args.canopy_descent ? { canopyDescent: true } : {}) });
     ensure(started?.ok, 'MOVEMENT_REJECTED', started?.message ?? '移动被拒绝。');
     taskId = Number.isSafeInteger(started.taskId) ? started.taskId : null;
     if (!canWait || taskId === null) return state('pending', { movement: started });

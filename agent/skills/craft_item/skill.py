@@ -186,7 +186,7 @@ class _Craft:
             try:
                 # 候选只是一个可交互脚部方块；默认 GoalNear(2) 会提前停下，
                 # 将站位误差叠加到交互距离上，因此这里要求进入该方块。
-                await self.call("goto_position", {**goal, "wait_seconds": 0, "arrival_range": 0})
+                await self.call("goto_position", {**goal, "wait_seconds": 3, "arrival_range": 0})
             except ExecutionError as error:
                 if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED"}:
                     raise

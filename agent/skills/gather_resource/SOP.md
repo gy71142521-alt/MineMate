@@ -20,7 +20,7 @@
 2. 对每种来源调用 `find_block`，最多 16 格、每种最多返回 16 个候选；优先可见且可挖，再按实际三维距离排序，并限制在当前采集位置的球形范围。每次确认拾取后，下一轮以 Bot 新位置重新划定范围。
 3. 选最近、未尝试过的坐标。记录尝试次数，脚下支撑直接跳过，不能重复锁定该坐标。
 4. 足够近时 `inspect_block`；名称、可见性和可挖标记有效才继续。
-5. 需要接近时 `find_interaction_positions` 查询站位，优先有局部路线的候选，最多尝试 3 个。站位为空或导航失败两次即放弃，不清障，后续跳过附近 2 格内未暴露的候选。导航用 `goto_position(wait_seconds=0,arrival_range=0)`，pending 只通过 `get_movement_task` 等待原 taskId，单次等待最多 75 秒。
+5. 需要接近时 `find_interaction_positions` 查询站位，优先有局部路线的候选，最多尝试 3 个。站位为空或导航失败两次即放弃，不清障，后续跳过附近 2 格内未暴露的候选。导航用 `goto_position(wait_seconds=3,arrival_range=0)`，pending 只通过 `get_movement_task` 等待原 taskId，单次等待最多 75 秒。
 6. 每次到达后重新查询脚下支撑和 `inspect_block`。未触发上述放弃条件且视线不通时可调用 `clear_path`，最多消耗 Skill 清障预算；清理后重新走站位和目标检查。保护方块/未知方块不会被清除，预算耗尽则跳过。
 
 ## 4. 单次挖掘
@@ -31,6 +31,8 @@
 4. 只有 blockRemoved=true 才进入拾取阶段；未确认移除或工具结果 uncertain 时立即结束，不重发挖掘。
 
 ## 5. 拾取与数量复查
+
+小麦种子默认只找草，不碰种植的小麦。以 Node 返回的 `optionalDrop` 判定概率来源，未指定 max_blocks 时最多尝试 64 个方块，仍受调用和时间预算限制。接近与拾取这些来源时都不调用 clear_path。确认草已移除后等 0.18 秒，只有背包未增、实体列表可用且未截断、首次未发现目标实体并复读背包仍未增时，才记录 no_drop_observed 继续下一株。发现目标实体后按通常规则核验，信息不足时停止。
 
 1. 先读背包。如果期望物品已增加，视为已自动拾取，不重复 collect_item。
 2. 读取 `nearby_entities` 找同名掉落物的位置；存在时先用有限 `clear_path` 检查/清理直线路径，再调用 `collect_item(item_name, entity_id, radius=8)`。无实体感知数据时按名称拾取。

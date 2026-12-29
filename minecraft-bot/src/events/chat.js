@@ -1,4 +1,5 @@
 const { isReceiptFinish } = require('../agentclient');
+const { createProgress } = require('./progress');
 
 function registerChatEvents(bot, logger = console, movement, perception, agent) {
   let ready = false;
@@ -189,7 +190,25 @@ function registerChatEvents(bot, logger = console, movement, perception, agent) 
             return null;
           }
         }
-        return agent.message(...requestArguments);
+        const report = createProgress(username, send);
+        let notified = false;
+        const progress = event => {
+          if (ready && currentGeneration === generation && agent.isActive?.(username)) {
+            if (event.username === username) notified = true;
+            report(event);
+          }
+        };
+        const thinking = setTimeout(() => {
+          if (!notified) progress({ username, name: 'planning' });
+        }, 4500);
+        thinking.unref();
+        bot.on('minemateProgress', progress);
+        try {
+          return await agent.message(...requestArguments);
+        } finally {
+          clearTimeout(thinking);
+          bot.removeListener('minemateProgress', progress);
+        }
       };
       // 不等待网络；旧指令不会进入此分支，返回 intent 也不会传给移动模块。
       Promise.resolve().then(deliver).then((result) => {

@@ -33,6 +33,39 @@ def finish_call(summary="搞定了。", identity="finish1", status="completed"):
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_house_verification_consumes_intermediate_planks_and_batch_errors_are_not_success(self):
+        from app.orchestration.checks import Evidence
+        evidence = Evidence()
+        self.assertIsNotNone(evidence.check("盖个小房子", {}))
+        for skill in ("craft_item", "build_house"):
+            evidence.observe("execute_skill", {"success": True, "data": {
+                "skill": skill, "status": "completed", "verification": {"verified": True},
+                "data": {"item_name": "oak_planks", "requested_increase": 12} if skill == "craft_item" else {},
+            }}, True)
+        self.assertIsNone(evidence.check("盖个小房子", {}))
+        evidence.observe("excavate_region_batch", {"success": True, "data": {
+            "phase": "enter", "entryReached": False, "status": "completed", "error": {"code": "NO_SUPPORT"}
+        }}, True)
+        self.assertIsNotNone(evidence.check("返回地面", {}))
+
+    def test_skill_observation_preserves_verification_and_failures_without_duplicate_snapshots(self):
+        from app.orchestration.runtime import skill_observation
+        step = {"tool": "mine_block", "status": "failed", "before": {"player": {}}, "after": {},
+                "result": {"error": {"code": "OUT_OF_RANGE"}}}
+        original = {"data": {"verification": {"verified": False}, "steps": [step], "calls": 1}}
+        observation = skill_observation(original)
+        self.assertEqual(observation["data"]["steps"], [
+            {"tool": "mine_block", "status": "failed", "error": {"code": "OUT_OF_RANGE"}}])
+        self.assertEqual(observation["data"]["verification"], {"verified": False})
+        self.assertIn("before", original["data"]["steps"][0])
+        verification = original["data"]["verification"]
+        verification["verified"] = True
+        verification["before"] = {"availability": {"inventory": "available"},
+                                  "inventory": [{"name": "oak_planks", "count": 3}]}
+        verification["after"] = {"availability": {"inventory": "available"},
+                                 "inventory": [{"name": "oak_slab", "count": 6}]}
+        self.assertEqual(skill_observation(original)["data"]["inventory_after"], {"oak_slab": 6, "oak_planks": 0})
+
     def runtime(self, planner_mode="direct", **overrides):
         task_config = {
             "task_timeout": 5, "task_max_steps": 6, "task_max_tool_calls": 8,

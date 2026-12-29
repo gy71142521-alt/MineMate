@@ -7,6 +7,7 @@ DESCRIPTION = "砍一棵单列直树干：选择/指定树根，清障准确进�
 PRECONDITIONS = ("bot_ready", "inventory_available", "single_column_tree", "runtime_log_source")
 SUCCESS_CRITERIA = ("trunk_cleared", "logs_collected", "scaffolds_recovered", "returned_to_ground", "same_dimension")
 REQUIRED_TOOLS = ("inspect_tree", "resolve_resource", "inspect_mining_sources", "excavate_region_batch",
+                  "find_interaction_positions", "goto_position", "get_movement_task",
                   "inspect_block", "mine_block", "terrain_step", "nearby_entities", "collect_item", "clear_path")
 
 

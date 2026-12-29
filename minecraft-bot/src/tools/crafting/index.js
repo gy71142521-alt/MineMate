@@ -29,7 +29,21 @@ function registerCrafting(registry) {
       const onWindow = (window) => { if (ctx.signal.aborted) bot.closeWindow(window); };
       bot.on('windowOpen', onWindow);
       ctx.cleanup(() => { if (bot.currentWindow) return bot.closeWindow(bot.currentWindow); });
-      try { for (let i = 0; i < operations; i++) await ctx.step(() => bot.craft(recipe, 1, table)); }
+      try {
+        for (let i = 0; i < operations; i++) {
+          await ctx.step(() => bot.craft(recipe, 1, table));
+          // Mineflayer 4.39 关闭工作台前同步窗口，但 2×2 背包合成只完成了本地点击。
+          // 先让本轮槽位更新落地，再复用同一同步接口读取服务端库存，禁止盲发下一轮。
+          if (!table && typeof bot._syncWindow === 'function') {
+            await ctx.pause(100);
+            await ctx.step(() => bot._syncWindow(bot.inventory));
+          }
+          const actualIncrease = count(bot, a.item_name) - before;
+          if (actualIncrease !== (i + 1) * recipe.result.count || bot.inventory.selectedItem) {
+            return state('uncertain', { item: a.item_name, requested: a.count, expected, actualIncrease, attempted: i + 1 });
+          }
+        }
+      }
       finally { bot.removeListener('windowOpen', onWindow); if (bot.currentWindow) await bot.closeWindow(bot.currentWindow); }
       const delta = count(bot, a.item_name) - before;
       return state(delta >= expected ? 'completed' : 'uncertain', { item: a.item_name, requested: a.count, expected, actualIncrease: delta });

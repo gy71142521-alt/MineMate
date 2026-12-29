@@ -149,7 +149,7 @@ class _Gather:
             if distance(goal, self.data["search_center"]) > self.p.search_radius:
                 continue
             try:
-                await self.call("goto_position", {**goal, "wait_seconds": 0, "arrival_range": 0})
+                await self.call("goto_position", {**goal, "wait_seconds": 3, "arrival_range": 0})
             except ExecutionError as error:
                 if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED", "TARGET_OCCUPIED"}:
                     raise
@@ -168,8 +168,10 @@ class _Gather:
                 return block
         return None
 
-    async def pickup(self, previous: int) -> None:
+    async def pickup(self, previous: int, *, optional_drop: bool = False) -> None:
         self.progress("picking_up")
+        if optional_drop:
+            await asyncio.sleep(0.18)
         # 掉落实体可能晚于方块更新到达；只有“无实体”可短暂重查，未知执行结果不重试。
         for attempt in range(5):
             if await self.update_count() > previous:
@@ -178,14 +180,21 @@ class _Gather:
             entity_position = None
             try:
                 nearby = await self.call("nearby_entities", {})
+                if optional_drop and (nearby.get("available") is not True or nearby.get("truncated")
+                                      or not isinstance(nearby.get("items"), list)):
+                    raise ExecutionError("PICKUP_NOT_CONFIRMED", uncertain=True)
                 for item in nearby.get("items", []):
                     if item.get("itemName") == self.data["item_name"]:
                         entity_id, entity_position = item.get("id"), item.get("position")
                         break
             except ExecutionError as error:
-                if error.uncertain or error.code != "EXECUTION_FAILED":
+                if optional_drop or error.uncertain or error.code != "EXECUTION_FAILED":
                     raise
-            if self.p.allow_clearing and entity_position and self.data["clear_budget"] > 0:
+            if optional_drop and attempt == 0 and entity_id is None:
+                # 方块已确认移除，正常的空掉落允许继续。见过实体后仍按原合同核验拾取。
+                await self.update_count()
+                return
+            if not optional_drop and self.p.allow_clearing and entity_position and self.data["clear_budget"] > 0:
                 await self.clear_path(entity_position, "pickup")
             try:
                 args = {"item_name": self.data["item_name"], "radius": 8}
@@ -250,15 +259,25 @@ class _Gather:
             raise ExecutionError("MINING_SOURCE_UNKNOWN" if sources.get("available") is not True else "MINING_SOURCE_MISMATCH")
         if self.p.tool_name:
             self.data["tool_name"] = await self.resolve(self.p.tool_name, "item")
-        for _ in range(self.p.max_blocks):
+        optional = {s["name"] for s in sources["sources"][:4] if s.get("optionalDrop") is True}
+        limit = 64 if optional and "max_blocks" not in self.p.model_fields_set else self.p.max_blocks
+        self.data["attempt_limit"] = limit
+        targets = []
+        for _ in range(limit):
             if await self.update_count() >= self.p.count:
                 self.progress("verifying")
                 return self.data
-            targets = await self.find()
+            if not targets:
+                targets = await self.find()
             if not targets:
                 break
-            target = targets[0]
+            target = targets.pop(0)
             point, name = target["position"], target["name"]
+            # 只缓存同一站位附近的草，接近/挖掘时仍复查位置与名称。
+            if name not in optional or not target["exposed"]:
+                targets = []
+            else:
+                targets = [t for t in targets if t["exposed"] and t["name"] in optional]
             self.attempted.add(tuple(point[a] for a in ("x", "y", "z")))
             entry = {"position": point, "block_name": name, "status": "running", "error": None}
             self.data["attempt_count"] += 1
@@ -268,7 +287,7 @@ class _Gather:
                 self.progress("target_skipped")
                 continue
             reached = await self.approach(point, name)
-            if not reached and tuple(point[a] for a in "xyz") not in self.unreachable and await self.clear_path(point, "target"):
+            if not reached and name not in optional and tuple(point[a] for a in "xyz") not in self.unreachable and await self.clear_path(point, "target"):
                 reached = await self.approach(point, name)
             if not reached or await self.is_support(point):
                 entry.update(status="skipped", error="TARGET_UNREACHABLE_OR_CHANGED")
@@ -285,7 +304,7 @@ class _Gather:
             except ExecutionError as error:
                 if error.uncertain or error.code not in {"UNSAFE_TARGET", "NO_LINE_OF_SIGHT", "OUT_OF_RANGE", "BLOCK_CHANGED", "NOT_DIGGABLE", "CHUNK_UNAVAILABLE", "PROTECTED_BLOCK"}:
                     raise
-                if error.code == "NO_LINE_OF_SIGHT" and await self.clear_path(point, "target_line_of_sight"):
+                if name not in optional and error.code == "NO_LINE_OF_SIGHT" and await self.clear_path(point, "target_line_of_sight"):
                     if not await self.approach(point, name) or await self.is_support(point):
                         entry.update(status="skipped", error="TARGET_UNREACHABLE_OR_CHANGED")
                         self.progress("target_skipped")
@@ -307,7 +326,12 @@ class _Gather:
                 raise ExecutionError("MINING_NOT_CONFIRMED", uncertain=True)
             self.data["blocks_mined"] += 1
             entry["status"] = "mined"
-            await self.pickup(previous)
+            await self.pickup(previous, optional_drop=name in optional)
+            if name in optional and self.data["current_count"] <= previous:
+                entry.update(status="no_drop_observed")
+                self.progress("no_drop_observed")
+                continue
+            targets = []
             entry.update(status="collected", inventory_after=self.data["current_count"])
             self.progress("collected")
         if await self.update_count() < self.p.count:

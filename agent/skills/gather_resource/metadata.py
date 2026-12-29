@@ -5,7 +5,7 @@ from pydantic import Field
 from ..models import SkillParameters
 
 NAME = "gather_resource"
-DESCRIPTION = "采集指定物品直到背包目标总数达标；查询真实采集来源、有限搜索、受控清障、接近、挖掘、拾取并验证数量。"
+DESCRIPTION = "采集指定物品直到背包目标总数达标；查询真实来源、有限搜索、受控清障、接近、挖掘、拾取并验证。小麦种子默认打草，概率掉落时默认最多尝试64株。"
 PRECONDITIONS = ("bot_ready", "inventory_available", "runtime_resource_resolved", "mining_source_available")
 SUCCESS_CRITERIA = ("inventory_target_reached", "same_dimension")
 REQUIRED_TOOLS = ("resolve_resource", "inspect_mining_sources", "find_block", "find_interaction_positions",
@@ -21,6 +21,6 @@ class GatherParameters(SkillParameters):
     block_name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
     tool_name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
     search_radius: int = Field(default=16, ge=1, le=16)
-    max_blocks: int = Field(default=16, ge=1, le=64, description="最多尝试的不同方块数量，包括被跳过或失败的候选。")
+    max_blocks: int = Field(default=16, ge=1, le=64, description="最多尝试的不同方块数量，包括被跳过或失败的候选。省略时普通来源16，概率掉落的草64。")
     allow_clearing: bool = Field(default=True, description="目标或掉落物不可达时，是否允许有限清除路径上的天然方块。")
     max_clear_blocks: int = Field(default=4, ge=1, le=8, description="本次 Skill 最多自动清除的路径方块数量。")

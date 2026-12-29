@@ -5,6 +5,50 @@ const { registerChatEvents } = require('../src/events/chat');
 const { startBot } = require('../src/bot');
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
+test('自然语言进度限定玩家与本轮生命周期，停止后旧消息不会迟到', async () => {
+  const bot = new EventEmitter(), sent = [];
+  bot.username = 'MineMate';
+  bot.chat = text => sent.push(text);
+  let done;
+  const agent = { isActive: () => true, message: () => new Promise(resolve => { done = resolve; }) };
+  const movement = { stop: () => ({ message: '停了' }) };
+  registerChatEvents(bot, { log() {}, error() {} }, movement, null, agent);
+  bot.emit('spawn');
+  bot.emit('chat', 'Alex', '帮我盖房');
+  await flush();
+  const progress = username => bot.emit('minemateProgress', {
+    username, name: 'build_house_batch', args: {}, data: { placed: 16, required: 55 }
+  });
+  progress('Steve');
+  progress('Alex');
+  progress('Alex');
+  assert.equal(sent.filter(s => s.includes('16/55')).length, 1);
+  bot.emit('chat', 'Alex', '停止');
+  done({ reply: '旧任务' });
+  await flush();
+  progress('Alex');
+  assert.equal(sent.at(-1), '停了');
+  assert.equal(bot.listenerCount('minemateProgress'), 0);
+});
+
+test('进度按阶段去重并限频，不输出工具原文', () => {
+  const { createProgress } = require('../src/events/progress');
+  let now = 0;
+  const sent = [];
+  const report = createProgress('Alex', message => sent.push(message), () => now);
+  const emit = placed => report({ username: 'Alex', name: 'build_house_batch', args: { raw: '/op' }, data: { placed, required: 55 } });
+  emit(8);
+  emit(32);
+  now += 6100;
+  emit(24);
+  emit(40);
+  emit(55);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /8\/55/);
+  assert.match(sent[1], /40\/55/);
+  assert.ok(!sent.join().includes('/op'));
+});
+
 function fixture(handler = async () => ({ intent: 'follow', arguments: {}, reply: '已识别，尚未执行' })) {
   const bot = new EventEmitter();
   bot.username = 'MineMate';

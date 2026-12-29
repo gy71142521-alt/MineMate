@@ -1,4 +1,5 @@
 import asyncio
+import json
 import tempfile
 import time
 import unittest
@@ -36,6 +37,23 @@ def call(call_id="call1", name="query_status", arguments="{}"):
 
 
 class SessionTests(unittest.TestCase):
+    def test_history_preserves_confirmed_contiguous_shafts_without_mutating_receipt(self):
+        from app.memory.session import _tool_result_text
+        blocks = [{"position": {"x": -9, "y": y, "z": 3}} for y in (62, 61, 60)]
+        result = {"tool": "execute_skill", "data": {"skill": "mine_vein", "status": "completed",
+                  "verification": {"verified": True}, "steps": [{"tool": "excavate_region_batch",
+                  "status": "completed", "result": {"data": {"phase": "enter", "dugBlocks": blocks}}}],
+                  "data": {"extra": "x" * 3000}}}
+        def history():
+            return json.loads(_tool_result_text(result, 600))
+        self.assertEqual(history()["mining_history"]["historical_shafts"],
+                         [{"x": -9, "bottom_y": 60, "exit_y": 63, "z": 3}])
+        self.assertEqual(len(result["data"]["data"]["extra"]), 3000)
+        blocks[0]["position"]["y"] = 63
+        self.assertEqual(history()["mining_history"]["historical_shafts"], [])
+        result["data"]["verification"]["verified"] = False
+        self.assertNotIn("mining_history", history())
+
     def test_derives_system_user_assistant_and_tool_pair(self):
         session = Session(record(), [])
         session.add_system("SYS", "hash")

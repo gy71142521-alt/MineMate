@@ -99,6 +99,41 @@ class _ChopTree:
         self.data["route_steps"] += result.get("steps", 0)
         self.progress(self.data["stage"])
 
+    async def approach(self, tree: dict, origin: dict) -> None:
+        root = tree["root"]
+        if distance(origin, root) <= 4 and abs(origin["y"] - root["y"]) <= 1:
+            return
+        self.progress("approaching_tree")
+        options = {"canopy_descent": True} if origin["y"] > root["y"] + 1 else {}
+        stands = await self.call("find_interaction_positions", {
+            "position": root, "radius": 3, "max_results": 16, **options})
+        candidates = [c for c in stands.get("candidates", []) if c.get("pathStatus") != "no_path"
+                      and c["position"]["y"] == root["y"]]
+        # 优先同层、与树根相邻的落脚格，远途先绕行，最后几步才进入逐格控制。
+        candidates.sort(key=lambda c: (c.get("pathStatus") != "route_found",
+                                       c.get("interactionDistance", distance(c["position"], root))))
+        for candidate in candidates[:2]:
+            if self.data["route_steps"] + 1 >= self.p.max_route_steps:
+                self.fail("TREE_ROUTE_LIMIT")
+            goal = {k: math.floor(candidate["position"][k]) for k in "xyz"}
+            self.data["route_steps"] += 1
+            try:
+                await self.call("goto_position", {**goal, **options, "arrival_range": 0, "wait_seconds": 8})
+            except ExecutionError as error:
+                if error.uncertain or error.code not in {"NAVIGATION_FAILED", "TARGET_OCCUPIED"}:
+                    raise
+                continue
+            own, _ = player(await self.world())
+            if not all(math.floor(own[k]) == goal[k] for k in "xyz"):
+                self.fail("TREE_APPROACH_UNCONFIRMED")
+            checked = await self.call("inspect_block", {"position": root})
+            if checked.get("name") != tree["blockName"]:
+                self.fail("TREE_CHANGED")
+            if checked.get("visible") is True:
+                return
+        if candidates or abs(origin["y"] - root["y"]) > 1:
+            self.fail("TREE_NO_SAFE_APPROACH")
+
     async def enter(self, target: dict) -> None:
         self.progress("entering_root")
         centering_attempts = 0
@@ -229,6 +264,7 @@ class _ChopTree:
             self.fail("MINING_SOURCE_MISMATCH")
         if self.p.tool_name:
             self.data["tool_name"] = await self.resolve(self.p.tool_name, "item")
+        await self.approach(tree, player(world)[0])
         await self.enter(tree["root"])
         for _ in range(tree["height"] + self.p.max_climbs):
             remaining = [b for b in tree["trunk"] if not any(b["position"] == e["position"] for e in self.data["mined"])]

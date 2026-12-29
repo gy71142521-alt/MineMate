@@ -123,7 +123,7 @@ test('插件仅加载一次；每次进入世界都应用禁止挖掘、放置�
   assert.equal(moves.allow1by1towers, false);
   assert.equal(moves.allowParkour, false);
   assert.equal(moves.canOpenDoors, false);
-  assert.equal(moves.maxDropDown, 1);
+  assert.equal(moves.maxDropDown, 2); // 支撑坐标比脚部低一格，实际落差另测。
   assert.equal(moves.infiniteLiquidDropdownDistance, false);
   assert.deepEqual(moves.scafoldingBlocks, []);
   assert.equal(moves.countScaffoldingItems(), 0);
@@ -131,6 +131,53 @@ test('插件仅加载一次；每次进入世界都应用禁止挖掘、放置�
   assert.equal(moves.safeToBreak({}), false);
   assert.equal(bot.pathfinder.thinkTimeout, 5000);
   assert.equal(bot.pathfinder.searchRadius, 256);
+});
+
+test('树冠例外只在本次向下导航生效，拒绝液体、非树叶来源、危险地面和四格落差', t => {
+  const { bot, movement } = setup(t);
+  const moves = bot.pathfinder.movements;
+  const Block = require('prismarine-block')(registry);
+  const start = bot.entity.position.floored();
+  let from = 'oak_leaves', ground = 'grass_block', drop = 3;
+  bot.blockAt = position => {
+    let name = 'air';
+    if (position.x === 0 && position.y === 63) name = from;
+    if (position.x === 1 && position.y === 63 - drop) name = ground;
+    const b = Block.fromStateId(registry.blocksByName[name].defaultState);
+    b.position = position.clone();
+    return b;
+  };
+  const landing = () => moves.getLandingBlock(start, { x: 1, z: 0 });
+  assert.equal(landing(), null);
+  assert.equal(movement.goTo('Steve', 1, 61, 0, { canopyDescent: true }).ok, true);
+  assert.equal(landing().position.y, 61);
+  from = 'dirt';
+  assert.equal(landing(), null);
+  from = 'oak_leaves';
+  for (ground of ['magma_block', 'water', 'lava', 'oak_slab']) assert.equal(landing(), null);
+  ground = 'grass_block';
+  drop = 4;
+  assert.equal(landing(), null);
+  drop = 3;
+  movement.stop('Steve');
+  assert.equal(landing(), null);
+  assert.equal(moves.canDig, false);
+});
+
+test('实体地面按落脚格只允许一级下坡，不能落入两格深的水或实体坑', t => {
+  const { bot } = setup(t);
+  const moves = bot.pathfinder.movements;
+  const Block = require('prismarine-block')(registry);
+  const start = new Vec3(-2, -10, 1);
+  for (const [name, y, expected] of [['stone', -12, -11], ['stone', -13, null], ['water', -12, null]]) {
+    bot.blockAt = position => {
+      const b = Block.fromStateId(registry.blocksByName[position.y === y ? name : 'air'].defaultState);
+      b.position = position.clone();
+      return b;
+    };
+    const landing = moves.getLandingBlock(start, { x: 1, z: 0 });
+    assert.equal(landing?.position.y ?? null, expected);
+  }
 });
 
 test('跟随发送者实体，动态目标随玩家移动更新', (t) => {

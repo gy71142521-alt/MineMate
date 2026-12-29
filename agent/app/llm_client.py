@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import time
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -126,7 +127,7 @@ class LLMClient:
                                  ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError, RecursionError) as error:
             raise LLMError(502, "LLM_INVALID_PLAN", "规划上下文无法序列化。") from error
-        body = await self._request({
+        payload = {
             "model": config.llm_model,
             "messages": [
                 {"role": "system", "content": system_prompt},
@@ -134,7 +135,12 @@ class LLMClient:
             ],
             "response_format": {"type": "json_object"},
             "max_tokens": budget,
-        })
+        }
+        # 规划只生成短 JSON。Flash 默认思考有时会耗尽整份规划预算，导致空输出和重试。
+        # 限定官方端点与模型，保留执行器、摘要及其它兼容服务的请求合同。
+        if urlsplit(config.llm_base_url).hostname == "api.deepseek.com" and config.llm_model == "deepseek-flash":
+            payload["thinking"] = {"type": "disabled"}
+        body = await self._request(payload)
         reason, finish, content = "PLAN_RESPONSE_STRUCTURE", None, None
         try:
             choice = body["choices"][0]

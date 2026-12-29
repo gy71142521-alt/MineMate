@@ -2,6 +2,8 @@
 
 Minecraft Java Edition AI 玩伴。Node.js 负责游戏控制，Python Agent 负责模型与工具调用。详细配置、认证、接口和游戏验收见 [Minecraft Bot 文档](minecraft-bot/README.md)。
 
+想从空背包开始玩，可以在游戏里说“砍一棵树，做把木镐，再做 6 个橡木台阶，缺的材料自己采”。[生存玩法与 1.21.4 实测](docs/survival.md)介绍如何启动、按数量采集、建房，以及怎样复查背包和现场。
+
 新增[Agent 行为评测](docs/behavior-evaluation.md)：180 条固定输入、36 种场景，覆盖命令理解、Skill 路由、数量、资源状态、规划依赖和异常。`agent` 目录运行 `.\.venv\Scripts\python.exe -X utf8 -m evaluation.runner --split all` 可生成离线回放报告；真实模型评测需显式开启且有请求上限。回放通过不等于模型准确率或游戏验收。
 
 查询评分支持本轮实际读取的有效快照，不强制重复调用查询工具；同时核验声明的状态、物品数量和附近实体信息。未知口语单列人工复核，模拟的 `find_entity` 按三维距离、实体类型及数量上限筛选。范围和重测指令见[查询评测说明](docs/behavior-evaluation.md#查询证据与附近实体)。
