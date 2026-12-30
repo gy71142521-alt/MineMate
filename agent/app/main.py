@@ -82,7 +82,7 @@ if settings.memory_enabled:
         auto_compact=settings.memory_auto_compact,
     )
     memory_summarizer = (
-        AdaptiveSummarizer(ModelSummarizer(llm_client))
+        AdaptiveSummarizer(ModelSummarizer(llm_client), retry_seconds=settings.memory_summary_retry_seconds)
         if settings.llm_api_key and settings.llm_model
         else AdaptiveSummarizer(None)
     )
@@ -212,6 +212,15 @@ async def memory_status(player: str) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", player):
         raise LLMError(400, "INVALID_ARGUMENT", "玩家名无效。")
     return success(await memory_manager.stats(player))
+
+
+@app.get("/api/agent/runtime/{player}")
+async def runtime_progress(player: str) -> dict:
+    if not re.fullmatch(r"[A-Za-z0-9_]{3,16}", player):
+        raise LLMError(400, "INVALID_ARGUMENT", "玩家名无效。")
+    # No model, Node request, steering, task creation or memory write.
+    return success(runtime.progress(player) if runtime else
+                   {"enabled": False, "active": False, "task": None})
 
 
 @app.post("/api/agent/memory/{player}/reset")

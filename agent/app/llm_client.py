@@ -172,7 +172,7 @@ class LLMClient:
                            reason, info["finish_reason"], budget, info["content_length"])
             raise LLMError(502, "LLM_INVALID_PLAN", "模型规划格式无效。", detail=reason, diagnostics=info) from error
 
-    async def summarize(self, transcript: str, *, max_tokens: int = 800) -> str:
+    async def summarize(self, transcript: str, *, max_tokens: int | None = None) -> str:
         """Compress a bounded transcript into a resume checkpoint.
 
         This is deliberately a separate method from `complete`/`tool_completion`:
@@ -181,7 +181,7 @@ class LLMClient:
         config = self.settings
         if not config.llm_api_key or not config.llm_model:
             raise LLMError(503, "LLM_NOT_CONFIGURED", "语言模型尚未配置。")
-        budget = max(256, min(1200, int(max_tokens)))
+        budget = max(256, min(8192, int(max_tokens if max_tokens is not None else config.memory_summary_max_tokens)))
         payload = {
             "model": config.llm_model,
             "messages": [
@@ -190,21 +190,41 @@ class LLMClient:
             ],
             "max_tokens": budget,
         }
-        body = await self._request(payload)
         try:
+            async with asyncio.timeout(config.memory_summary_timeout):
+                body = await self._request(payload)
+        except TimeoutError as error:
+            raise LLMError(504, "LLM_SUMMARY_TIMEOUT", "摘要请求超时。", detail="SUMMARY_TIMEOUT") from error
+        reason, finish, content = "SUMMARY_SHAPE", None, None
+        try:
+            if not isinstance(body, dict):
+                raise ValueError("response must be an object")
+            reason = "SUMMARY_CHOICE"
             choice = body["choices"][0]
             if not isinstance(choice, dict):
                 raise ValueError("choice must be an object")
             finish = choice.get("finish_reason")
+            message = choice.get("message")
+            content = message.get("content") if isinstance(message, dict) else None
+            reason = "SUMMARY_OUTPUT_LIMIT" if finish == "length" else "SUMMARY_FINISH_REASON"
             if finish not in (None, "stop"):
                 raise ValueError("incomplete summary")
-            content = choice["message"]["content"]
-            if not isinstance(content, str) or not 0 < len(content) <= 16000:
+            reason = "SUMMARY_CONTENT"
+            if not isinstance(content, str) or len(content) > 16000:
                 raise ValueError("invalid summary")
+            reason = "SUMMARY_EMPTY"
+            if not content.strip():
+                raise ValueError("empty summary")
             return content
         except (ValueError, KeyError, IndexError, TypeError) as error:
-            logger.warning("[LLM] 摘要响应无效 error=%s", type(error).__name__)
-            raise LLMError(502, "LLM_INVALID_SUMMARY", "模型摘要格式无效。") from error
+            safe_finish = finish if isinstance(finish, str) and finish in _SAFE_FINISH_REASONS else None if finish is None else "unknown"
+            info = {"reason": reason, "finish_reason": safe_finish,
+                    "max_tokens": budget, "content_length": len(content) if isinstance(content, str) else None}
+            # The adaptive layer emits the single warning with cooldown; no raw
+            # provider response or reasoning content is ever copied to logs.
+            logger.info("[LLM] 摘要响应无效 reason=%s finish=%s max_tokens=%d content_length=%s",
+                        reason, safe_finish, budget, info["content_length"])
+            raise LLMError(502, "LLM_INVALID_SUMMARY", "模型摘要格式无效。", detail=reason, diagnostics=info) from error
 
     async def tool_completion(self, messages: list[dict], tools: list[dict], final: bool = False) -> dict:
         # 使用真正的 Chat Completions function tools；不将普通文本解释成工具调用。

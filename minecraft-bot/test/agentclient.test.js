@@ -57,6 +57,19 @@ test('Python 不可用或返回错误时提供固定提示，不回显服务端�
   }
 });
 
+test('任务恢复被拒绝时解释实际原因，不误报Python断线或回显上游文本', async () => {
+  for (const code of ['RESUME_INSPECTION_REQUIRED', 'RESUME_NOT_READY', 'RESUME_NOT_ALLOWED',
+    'RESUME_NOT_FOUND', 'RESUME_WORLD_CHANGED', 'RESUME_CHECKPOINT_INVALID']) {
+    const errors = [];
+    const client = createAgentClient({}, { logger: { error: text => errors.push(text) }, fetchImpl: async () =>
+      new Response(JSON.stringify({ success: false, data: null, error: { code, message: 'unit-test-secret' } }), { status: 409 }) });
+    const result = await client.message('Steve', '继续');
+    assert.doesNotMatch(result.reply, /服务暂不可用|连接失败|unit-test-secret/);
+    assert.match(result.reply, /核对|游戏状态|结束|续做|维度|记录/);
+    assert.match(errors[0], new RegExp(code));
+  }
+});
+
 test('超时会中止请求，断线清理会中止在途请求且不发送错误回复', async () => {
   const fetchImpl = (_url, { signal }) => new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true }));
   const timed = createAgentClient({ timeout: 10 }, { logger, fetchImpl });

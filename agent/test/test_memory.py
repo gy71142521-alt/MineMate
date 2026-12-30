@@ -277,6 +277,24 @@ class ManagerTests(unittest.IsolatedAsyncioTestCase):
         users = [message["content"] for message in messages if message["role"] == "user"]
         self.assertIn("先停一下", users)
 
+    async def test_latest_task_checkpoint_is_read_only_and_strips_runtime_metadata(self):
+        manager = await self.manager()
+        turn = await manager.begin_turn("Steve", "做一个工作台")
+        await manager.checkpoint(turn, {
+            "task_id": "task-1", "task_status": "waiting_player", "plan_version": 2,
+            "active_step_id": "step_2", "mode": "plan", "goal": "做一个工作台",
+            "outcome": {"kind": "inventory", "verify_inventory": [
+                {"item": "crafting_table", "mode": "increase", "count": 1}]},
+            "steps": [{"step_id": "step_1", "title": "准备", "success_criteria": "完成",
+                       "status": "done", "depends_on": []}],
+        })
+        await manager.end_turn(turn, "blocked")
+        checkpoint = await manager.latest_task_checkpoint("Steve")
+        self.assertEqual(checkpoint["task_id"], "task-1")
+        self.assertEqual(checkpoint["plan_version"], 2)
+        self.assertEqual(checkpoint["plan"]["mode"], "plan")
+        self.assertNotIn("task_id", checkpoint["plan"])
+
     async def test_players_are_isolated(self):
         manager = await self.manager()
         first = await manager.begin_turn("Steve", "Steve 的秘密")

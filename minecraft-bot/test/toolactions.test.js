@@ -545,6 +545,92 @@ test('合成区分无配方与材料不足，并验证真实产物数量', async
   const result = await f.run('craft_item', { item_name: 'stick', count: 5 });
   assert.equal(result.data.expected, 8); assert.equal(result.data.actualIncrease, 8); assert.equal(result.data.status, 'completed');
 });
+
+test('背包合成同步后等待延迟更新，确认数量且光标清空才提交下一批', async () => {
+  const f = fixture(), item = f.addItem('stick', 0), actions = [];
+  f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 } }];
+  let batches = 0;
+  f.bot.craft = async () => {
+    assert.equal(item.count, batches * 4);
+    assert.ok(!f.bot.inventory.selectedItem);
+    batches++;
+    actions.push('craft');
+  };
+  f.bot._syncWindow = async win => {
+    assert.equal(win, f.bot.inventory);
+    actions.push('sync');
+    win.selectedItem = { name: 'stick', count: 4 };
+    setTimeout(() => { item.count += 4; win.selectedItem = null; }, 80);
+  };
+  const result = await f.run('craft_item', { item_name: 'stick', count: 8 });
+  assert.deepEqual(actions, ['craft', 'sync', 'craft', 'sync']);
+  assert.equal(result.data.status, 'completed');
+  assert.equal(result.data.confirmedOperations, 2);
+  assert.equal(result.data.actualIncrease, 8);
+});
+
+test('合成数量超额或光标仍有物品时不提交下一批，也不报告completed', async () => {
+  for (const cursor of [false, true]) {
+    const f = fixture(), item = f.addItem('stick', 0);
+    f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 } }];
+    let batches = 0;
+    f.bot.craft = async () => { batches++; item.count += cursor ? 4 : 8; };
+    f.bot._syncWindow = async () => { if (cursor) f.bot.inventory.selectedItem = { name: 'stick', count: 1 }; };
+    const result = await f.run('craft_item', { item_name: 'stick', count: 8 });
+    assert.equal(batches, 1);
+    assert.equal(result.data.status, 'uncertain');
+    assert.equal(result.data.confirmedOperations, 0);
+  }
+});
+
+test('合成等待延迟库存更新后才执行下一批，返回数量证据且不重发', async () => {
+  const f = fixture(), item = f.addItem('oak_planks', 0);
+  const recipe = { result: { count: 4 } };
+  f.bot.recipesAll = f.bot.recipesFor = () => [recipe];
+  let calls = 0;
+  f.bot.craft = async () => {
+    assert.equal(item.count, calls * 4);
+    calls++;
+    setTimeout(() => { item.count += 4; }, 80);
+  };
+  const result = await f.run('craft_item', { item_name: 'oak_planks', count: 8 });
+  assert.equal(result.data.status, 'completed');
+  assert.equal(calls, 2);
+  assert.equal(result.data.beforeCount, 0);
+  assert.equal(result.data.afterCount, 8);
+  assert.equal(result.data.confirmedOperations, 2);
+  assert.equal(f.bot.listenerCount('windowOpen'), 0);
+});
+
+test('合成没有观察到数量时停止后续批次，保留uncertain而不重复消耗', async () => {
+  const f = fixture(), item = f.addItem('oak_planks', 0);
+  f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 } }];
+  let calls = 0;
+  f.bot.craft = async () => { calls++; };
+  const result = await f.run('craft_item', { item_name: 'oak_planks', count: 8 });
+  assert.equal(calls, 1);
+  assert.equal(item.count, 0);
+  assert.equal(result.data.status, 'uncertain');
+  assert.equal(result.data.confirmation, 'inventory_not_confirmed');
+  assert.equal(result.data.expected, 8);
+  assert.equal(result.data.actualIncrease, 0);
+});
+
+test('合成核验等待可取消，取消后不启动下一批并移除窗口监听', async () => {
+  const f = fixture(); f.addItem('oak_planks', 0);
+  f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 } }];
+  let calls = 0, entered;
+  const ready = new Promise(resolve => { entered = resolve; });
+  f.bot.craft = async () => { calls++; entered(); };
+  const pending = f.run('craft_item', { item_name: 'oak_planks', count: 8 });
+  await ready;
+  f.tools.cancel('Steve');
+  assert.equal((await pending).error.code, 'CANCELLED');
+  await new Promise(setImmediate);
+  assert.equal(calls, 1);
+  assert.equal(f.bot.listenerCount('windowOpen'), 0);
+  assert.equal(f.tools.getState().active, null);
+});
 test('熔炉原料/燃料不足不启动，投入返回 pending，未完成不可取出，完成后验证产物', async () => {
   const f = fixture(), position = { x: 1, y: 64, z: 0 };
   const raw = f.addItem('raw_iron', 2), coal = f.addItem('coal', 1), product = f.addItem('iron_ingot', 0);

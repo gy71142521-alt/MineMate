@@ -25,6 +25,15 @@
 
 失败保留 `requests` 的 requested/available/acquired/deposited/remaining/held 和 `issues`（最近32条）。NO_SPACE 可换箱；控制权失效、取消、超时、unknown/uncertain 不续发。部分成功不会回滚，也不得报全部完成。TRANSFER_LIMIT/CALL_LIMIT 保留进度并停止，不自动无限续批。
 
+## 接收入库续做
+
+自然语言 Runtime 续做接收入库时，接收窗口必须已经正常关闭且授权货物收齐。
+Skill 在关闭时记录完整背包；Runtime 用原接收基线、实际新增量、转移终态和独立重开箱结果保存固定清单。
+玩家腾出空间后说“继续”，先核对完整背包，再走 `deposit_items(mode=inventory)` 存剩余量；
+不调用 `announce_item_receipt`，不重新等待、不把剩余货物算成新接收或原有库存。
+多收及清单外的物品仍保留。脚本每次调用是独立任务，不自动继承自然语言续做记录。
+详见 `docs/task-runtime.md` 的“接收入库窗口关闭后的续做”。
+
 ## 无模型费用脚本
 
 在项目根目录分别执行：

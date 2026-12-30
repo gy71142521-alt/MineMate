@@ -140,6 +140,58 @@ class DepositTests(unittest.IsolatedAsyncioTestCase):
     def transfers(self):
         return [a for n, a in self.node.calls if n == "transfer_item"]
 
+    async def test_real_inventory_deposit_can_continue_after_freeing_capacity_without_using_retained_items(self):
+        from app.orchestration.execution_ledger import begin_operation, settle_operation
+        from app.orchestration.deposit_progress import (progress_value, remaining_arguments, deposit_receipt,
+                                                       advance_progress, verify_completed_progress)
+        self.node.inventory = {"iron_ingot": 7, "oak_log": 2}
+        self.node.capacities.update({x: sum(self.node.boxes[x].values()) for x in self.node.boxes})
+        self.node.capacities[2] += 2
+        original = self.node.handle
+
+        def full_transfer_receipt(request):
+            inventory_before = dict(self.node.inventory)
+            stock_before = copy.deepcopy(self.node.boxes)
+            response = original(request)
+            if request.url.path != "/api/tools/execute" or response.status_code != 200:
+                return response
+            payload, body = json.loads(request.content), response.json()
+            if payload["tool"] == "transfer_item" and body["data"]["success"]:
+                args = payload["arguments"]
+                item, x = args["item_name"], args["position"]["x"]
+                data = body["data"]["data"]
+                data.update(item=item, moved=abs(data["inventoryDelta"]), inventoryBefore=inventory_before.get(item, 0),
+                    inventoryAfter=self.node.inventory.get(item, 0), containerBefore=stock_before[x].get(item, 0),
+                    containerAfter=self.node.boxes[x].get(item, 0))
+                self.node.receipts[payload["requestId"]]["result"] = copy.deepcopy(body["data"])
+            return httpx.Response(200, json=body)
+
+        self.executor.client.transport = httpx.MockTransport(full_transfer_receipt)
+        args = {"mode": "inventory", "items": [{"item_name": "iron_ingot", "count": 5}]}
+        first = await self.finish(args)
+        self.assertEqual(first["error"]["code"], "DEPOSIT_INCOMPLETE")
+        self.assertEqual(self.node.inventory["iron_ingot"], 5)
+        raw = {"tool": "execute_skill", "success": False, "data": first, "error": first["error"]}
+        entry = settle_operation(begin_operation("root", "skill", "deposit_items", args), "failed", raw)
+        value = progress_value(entry)
+        self.assertEqual(value.targets[0].deposited, 2)
+        self.assertEqual(value.retained, {"iron_ingot": 2, "oak_log": 2})
+        self.node.boxes[2]["iron_ingot"] -= 3
+        effective = remaining_arguments(value, args, ["iron_ingot"])
+        self.assertEqual(effective["items"][0]["count"], 3)
+        second = await self.finish(effective, request_id="second-deposit")
+        self.assertTrue(second["success"], second)
+        raw = {"tool": "execute_skill", "success": True, "data": second, "error": None}
+        updated = advance_progress(value, deposit_receipt(raw, effective), "second")
+        self.assertEqual(updated["targets"][0]["deposited"], 5)
+        self.assertEqual(self.node.inventory, {"iron_ingot": 2, "oak_log": 2})
+        self.assertTrue(verify_completed_progress(progress_value({"deposit_progress": updated}), self.node.world()))
+        completed = [step for result in (first, second) for step in result["steps"]
+                     if step["tool"] == "transfer_item" and step["result"]["success"]]
+        self.assertEqual([step["result"]["data"]["moved"] for step in completed], [2, 3])
+        self.assertTrue(all(step["arguments"]["retain_count"] == 2 for step in completed))
+        self.assertFalse(self.node.leased)
+
     async def receive(self, increments):
         r = await self.manager.submit(self.request({"mode": "receive", "receive_seconds": 1}))
         async with asyncio.timeout(2):

@@ -146,6 +146,47 @@ class ProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result["verification"]["verified"])
         self.assertFalse(node.leased)
 
+    async def test_real_craft_skill_unconfirmed_supply_can_be_projected_and_verified_without_crafting(self):
+        from app.orchestration.skill_confirmation import craft_supply_probe, confirm_craft_supply
+        node = StockCraft(self.catalog)
+        node.stock = {"iron_ingot": 20}
+        original = node.handle
+
+        def late_transfer(request):
+            inventory_before = node.inventory.get("iron_ingot", 0)
+            container_before = node.stock["iron_ingot"]
+            response = original(request)
+            if request.url.path != "/api/tools/execute" or response.status_code != 200:
+                return response
+            payload, body = json.loads(request.content), response.json()
+            if payload["tool"] == "transfer_item" and body["data"]["success"]:
+                amount = payload["arguments"]["count"]
+                # A completed Node call returned before the last inventory
+                # update; the simulated shared world already reflects it.
+                body["data"]["data"].update(status="uncertain", item="iron_ingot", moved=amount,
+                    inventoryBefore=inventory_before, inventoryAfter=inventory_before + amount - 1,
+                    containerBefore=container_before, containerAfter=container_before - amount)
+                node.receipts[payload["requestId"]]["result"] = copy.deepcopy(body["data"])
+            return httpx.Response(200, json=body)
+
+        node.handle = late_transfer
+        result = await self.finish(node)
+        self.assertEqual(result["status"], "uncertain")
+        self.assertFalse(result["success"])
+        self.assertFalse(result["data"]["craft_submitted"])
+        self.assertFalse(self.calls(node, "craft_item"))
+        raw = {"tool": "execute_skill", "success": result["success"], "data": result, "error": result["error"]}
+        probe = craft_supply_probe(raw)
+        self.assertIsNotNone(probe, result)
+        snapshot = await self.executors[-1].client.request("GET", "/api/world")
+        current = {**node.observation(), "type": "container", "status": "completed", "dimension": "overworld",
+                   "inventoryObserved": True, "pairingComplete": True}
+        proof = confirm_craft_supply(probe, current, snapshot)
+        self.assertEqual(proof["moved"], 5)
+        self.assertFalse(proof["skill_completed"])
+        self.assertEqual(len(self.calls(node, "transfer_item")), 1)
+        self.assertFalse(node.leased)
+
     async def test_inventory_first_does_not_even_open_warehouse(self):
         node = StockCraft(self.catalog)
         node.inventory["iron_ingot"] = 7

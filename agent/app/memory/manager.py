@@ -8,6 +8,7 @@ degrade the conversation; they do not take down the game bot.
 from __future__ import annotations
 
 import asyncio
+import copy
 import hashlib
 import logging
 import time
@@ -126,15 +127,16 @@ class MemoryManager:
         days = self.config.session_idle_days
         return days > 0 and now - updated_at > days * 86400
 
-    async def _persist(self, session: Session, events: list[SessionEvent]) -> None:
+    async def _persist(self, session: Session, events: list[SessionEvent]) -> bool:
         if not events or session.degraded:
-            return
+            return not session.degraded
         self._last_activity[session.player.lower()] = self.clock()
         try:
             # 取消 HTTP 时底层线程不会取消。等待本次事务结算，再移交玩家锁。
             write = asyncio.create_task(asyncio.to_thread(self.store.append, session.id, events))
             try:
                 await asyncio.shield(write)
+                return True
             except asyncio.CancelledError:
                 try:
                     await write
@@ -146,6 +148,7 @@ class MemoryManager:
             session.mark_degraded()
             logger.error("[Memory] 持久化失败 session=%s events=%d error=%s",
                          session.id, len(events), type(error).__name__)
+            return False
 
     async def begin_turn(self, player: str, message: str, *, system_prompt: str | None = None,
                          now: float | None = None) -> MemoryTurn:
@@ -208,8 +211,9 @@ class MemoryManager:
                         ephemeral=ephemeral,
                         max_tool_result_chars=self.config.max_tool_result_chars,
                     )
-                    logger.info("[Memory] 上下文已压缩 turn=%d tokens=%d->%d",
-                                turn.turn, result.tokens_before, result.tokens_after)
+                    logger.info("[Memory] 上下文已压缩 turn=%d context_tokens=%d->%d summary_tokens=%d",
+                                turn.turn, result.tokens_before,
+                                estimate_messages(messages) + estimate_tools(tools), result.tokens_after)
             logger.debug("[Memory] 上下文完成 turn=%d messages=%d tokens=%d",
                          turn.turn, len(messages), estimate_messages(messages) + estimate_tools(tools))
             return messages
@@ -224,11 +228,12 @@ class MemoryManager:
             await self._persist(turn.session, [turn.session.events[-1]])
             return step
 
-    async def checkpoint(self, turn: MemoryTurn, plan: dict) -> None:
+    async def checkpoint(self, turn: MemoryTurn, plan: dict) -> bool:
         async with self._lock(turn.session.player):
             if not turn.closed:
                 event = turn.session.append(EventType.PLAN, {"turn": turn.turn, "plan": plan})
-                await self._persist(turn.session, [event])
+                return await self._persist(turn.session, [event])
+            return False
 
     async def accept_steering(self, turn: MemoryTurn, identity: str, text: str) -> bool:
         async with self._lock(turn.session.player):
@@ -317,8 +322,45 @@ class MemoryManager:
             data = session.stats()
             if isinstance(self.summarizer, AdaptiveSummarizer):
                 data["summary_process_totals"] = {"attempts": self.summarizer.attempts,
-                                                  "fallbacks": self.summarizer.fallbacks}
+                                                  "fallbacks": self.summarizer.fallbacks,
+                                                  "skipped": self.summarizer.skipped}
             data["summary"] = session.summary_text()[:2000]
             db_path = getattr(self.store, "path", None)
             data["db_path"] = str(db_path) if db_path is not None else None
             return data
+
+    async def latest_task_checkpoint(self, player: str) -> dict[str, Any] | None:
+        """Return the latest non-completed plan checkpoint for explicit resume.
+
+        This is read-only. It never authorizes replay by itself; Runtime must
+        receive an explicit continuation message and re-read the live world.
+        """
+        async with self._lock(player):
+            session = await self._load(player)
+            checkpoint = session.task_context().get("plan")
+            if not isinstance(checkpoint, dict):
+                return None
+            payload = checkpoint.get("plan") if isinstance(checkpoint.get("plan"), dict) else checkpoint
+            # Raw original-turn observations are read-only evidence for narrow
+            # recovery checks. Never use summary prose as an execution receipt.
+            results = [event.data.get("result") for event in session.events
+                       if event.type == EventType.TOOL_RESULT
+                       and event.data.get("turn") == checkpoint.get("turn")]
+            # task_context also carries Runtime metadata; PlanDecision is strict.
+            return {
+                "plan": {key: payload[key] for key in ("mode", "outcome", "goal", "steps", "reason")
+                         if key in payload},
+                "task_id": payload.get("task_id"),
+                "plan_version": payload.get("plan_version", 1),
+                "task_status": payload.get("task_status", "paused"),
+                "lifecycle": copy.deepcopy(payload.get("lifecycle")),
+                "recovery_tool_results": copy.deepcopy(results) if len(results) <= 64 else [],
+                "confirmed_craft_fingerprints": copy.deepcopy(payload.get("confirmed_craft_fingerprints", [])),
+                "initial_snapshot": payload.get("initial_snapshot"),
+                "original_goal": payload.get("original_goal"),
+                "step_receipts": copy.deepcopy(payload.get("step_receipts", [])),
+                "step_receipts_truncated": payload.get("step_receipts_truncated", False),
+                "operation_ledger": copy.deepcopy(payload.get("operation_ledger", [])),
+                "operation_ledger_truncated": payload.get("operation_ledger_truncated", False),
+                "unresolved_operations_may_be_omitted": payload.get("unresolved_operations_may_be_omitted", False),
+            }

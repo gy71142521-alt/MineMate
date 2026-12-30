@@ -255,14 +255,16 @@ class _Deposit:
                         raise ExecutionError("INVENTORY_CHANGED")
                     if finished.is_set() or asyncio.get_running_loop().time() >= deadline:
                         self.data["receive_end_reason"] = "player_finished" if finished.is_set() else "timeout"
+                        # Freeze the closed window before classification or any deposit.
+                        # Runtime may later store this cargo without receiving it again.
+                        self.data["received_inventory"] = dict(now)
                         self.progress("received")
                         break
             amounts = {k: v - baseline.get(k, 0) for k, v in now.items() if v > baseline.get(k, 0)}
             if not amounts:
                 raise ExecutionError("NO_NEW_ITEMS")
-            desired = {k: explicit.get(k, v) for k, v in amounts.items() if not explicit or k in explicit}
-            if explicit:
-                desired.update(explicit)
+            # Preserve declared item order, independent of inventory slot order.
+            desired = explicit.copy() if explicit else amounts.copy()
             self.data["retained"] = baseline.copy()
         elif self.p.mode == "inventory":
             amounts = inventory_counts(await self.world())
@@ -301,6 +303,39 @@ class _Deposit:
                 "available": amounts.get(name, 0), "acquired": 0 if self.source else min(requested, amounts.get(name, 0)),
                 "deposited": 0, "remaining": requested, "held": 0})
         self.progress("prepared")
+
+    async def prepare_continuation(self, continuation: dict, snapshot: dict) -> None:
+        from app.orchestration.source_haul_progress import progress_value, check_inventory, check_source, ProgressError
+        try:
+            value = progress_value({"source_haul_progress": continuation})
+            check_inventory(value, snapshot)
+            if value.world_id != self.data["world_id"] or self.p.mode != "container":
+                raise ProgressError("HAUL_WORLD_CHANGED")
+            self.data.update(origin=value.origin.model_dump(), baseline=dict(value.baseline_inventory),
+                             retained=dict(value.baseline_inventory), source_id=value.source_id,
+                             evidence=[dict(e) for e in value.evidence], source_haul_resumed=True)
+            self._haul_context = value.model_copy(deep=True)
+            self.source = {"container_id": value.source_id, "positions": [p.model_dump() for p in value.source_positions]}
+            self.nav = ContainerNavigator(self.runtime, self.data["origin"], self.p.search_radius, "haul-resume")
+            self.sorter = ContainerSorter(self.nav, self.data, self.progress)
+            # This read uses the original identity; new_source() is never called.
+            observed, _ = await self.inspect(self.source)
+            check_source(value, observed)
+            check_inventory(value, await self.world())
+            for target in value.targets:
+                classification = await self.nav.call("classify_container_item", {"item_name": target.item_name})
+                if not isinstance(classification.get("category"), str):
+                    raise ExecutionError("INVALID_ITEM_CLASSIFICATION")
+                self.data["requests"].append({"item_name": target.item_name, "category": classification["category"],
+                    "requested": target.requested, "available": value.source_initial.get(target.item_name, 0),
+                    "acquired": target.acquired, "deposited": target.deposited,
+                    "remaining": target.requested - target.deposited, "held": target.acquired - target.deposited})
+                for direction, amount in (("withdraw", target.acquired), ("deposit", target.deposited)):
+                    if amount:
+                        self.data["transfers"].append({"item_name": target.item_name, "direction": direction, "count": amount, "calls": 0})
+            self.progress("resuming_cargo")
+        except ProgressError as error:
+            raise ExecutionError(error.code) from None
 
     def targets(self, request: dict) -> list[dict]:
         candidates = [r for r in self.records if r.get("state") not in {"missing", "replaced"}
@@ -350,6 +385,12 @@ class _Deposit:
     async def transport(self) -> None:
         """先装满一趟可运货物，再按类别送入仓库；不按物品各跑一趟。"""
         blocked: set[str] = set()
+        # A continuation may already be carrying cargo. Deliver that cargo
+        # before taking anything else from the source; original counts remain retained.
+        if self.data.get("source_haul_resumed"):
+            for request in self.data["requests"]:
+                if request["acquired"] > request["deposited"] and not await self.deposit(request):
+                    blocked.add(request["item_name"])
         while True:
             pending = [r for r in self.data["requests"] if r["item_name"] not in blocked
                        and r["acquired"] < min(r["requested"], r["available"])]
@@ -357,6 +398,16 @@ class _Deposit:
                 return
             try:
                 observation, target = await self.inspect(self.source)
+                if self.data.get("source_haul_resumed"):
+                    from app.orchestration.source_haul_progress import check_source, ProgressError
+                    expected = self._haul_context.model_copy(deep=True)
+                    counts = {r["item_name"]: r["acquired"] for r in self.data["requests"]}
+                    for item in expected.targets:
+                        item.acquired = counts[item.item_name]
+                    try:
+                        check_source(expected, observation)
+                    except ProgressError as error:
+                        raise ExecutionError(error.code) from None
             except ExecutionError as error:
                 if error.uncertain or error.code not in RECOVERABLE:
                     raise
@@ -407,7 +458,11 @@ class _Deposit:
         self.records = self.store.list(self.data["world_id"], self.data["dimension"])
         if not self.records:
             raise ExecutionError("CONTAINER_MEMORY_EMPTY")
-        await self.prepare()
+        continuation = self.runtime.continuation()
+        if continuation is None:
+            await self.prepare()
+        else:
+            await self.prepare_continuation(continuation, before)
         if self.source:
             await self.transport()
         else:

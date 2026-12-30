@@ -106,15 +106,15 @@ function registerChatEvents(bot, logger = console, movement, perception, agent) 
   }
 
   // spawn 也会在重生时触发，欢迎语只发送一次。
+  bot.on('spawn', () => { ready = true; });
   bot.once('spawn', () => {
-    ready = true;
     send('大家好，我是 MineMate！发送“你好”或“状态”可以和我互动。');
   });
   bot.on('end', () => { ready = false; generation += 1; });
   bot.on('kicked', () => { ready = false; generation += 1; });
   // 丢弃死亡或换维度前仍在云端处理的旧回复。
-  bot.on('death', () => { generation += 1; });
-  bot.on('respawn', () => { generation += 1; });
+  bot.on('death', () => { ready = false; generation += 1; });
+  bot.on('respawn', () => { ready = false; generation += 1; });
 
   // 移动任务的异步结果由 Agent 工具结果统一处理；这里不向聊天发送内部状态，
   // 避免“已到达 x y z 附近”这类调试信息混进玩家可见回复。
@@ -144,6 +144,17 @@ function registerChatEvents(bot, logger = console, movement, perception, agent) 
       respondWithNearbyEntities();
     } else if (command === '环境') {
       respondWithNearbyBlocks();
+    } else if (command === '任务进度') {
+      const currentGeneration = generation;
+      if (typeof agent?.progress !== 'function') {
+        send('任务进度服务未启用。');
+        return;
+      }
+      Promise.resolve().then(() => agent.progress(username)).then((result) => {
+        if (ready && currentGeneration === generation && result?.reply) send(result.reply);
+      }).catch(() => {
+        if (ready && currentGeneration === generation) send('暂时查不到任务进度，当前任务不受影响。');
+      });
     } else if (command === '停止' || command === '跟随我' || /^前往(?:\s|$)/u.test(command)) {
       if (!movement) {
         send('移动系统尚未就绪。');

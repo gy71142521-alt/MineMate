@@ -11,8 +11,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 
 from .session import CHECKPOINT_PREAMBLE, SUMMARY_CLOSE, SUMMARY_OPEN, Session
 from .tokens import estimate_messages, estimate_text, estimate_tools, truncate_text
@@ -76,7 +77,7 @@ class ModelSummarizer:
         self.name = getattr(getattr(llm, "settings", None), "llm_model", "model")
 
     async def summarize(self, transcript: str, *, max_chars: int) -> str:
-        text = await self.llm.summarize(transcript, max_tokens=max(256, min(1200, max_chars // 3)))
+        text = await self.llm.summarize(transcript)
         if not isinstance(text, str) or not text.strip():
             raise ValueError("invalid summary")
         return truncate_text(text.strip(), max_chars)
@@ -87,23 +88,46 @@ class AdaptiveSummarizer:
 
     name = "adaptive"
 
-    def __init__(self, model_summarizer: ModelSummarizer | None, fallback: DeterministicSummarizer | None = None):
+    def __init__(self, model_summarizer: ModelSummarizer | None, fallback: DeterministicSummarizer | None = None,
+                 *, retry_seconds: float = 300, clock: Callable[[], float] = time.monotonic):
         self.model_summarizer = model_summarizer
         self.fallback = fallback or DeterministicSummarizer()
         self.attempts = self.fallbacks = 0
+        self.skipped = 0
+        self._retry_seconds, self._clock = retry_seconds, clock
+        self._retry_at = 0.0
+        self._failures = 0
+        self._busy = False
 
     async def summarize(self, transcript: str, *, max_chars: int) -> str:
-        if self.model_summarizer is not None:
+        if self.model_summarizer is not None and (self._busy or self._clock() < self._retry_at):
+            self.skipped += 1
+            logger.info("[Memory] 使用提取式摘要 reason=%s skipped=%d",
+                        "inflight" if self._busy else "cooldown", self.skipped)
+        elif self.model_summarizer is not None:
+            self._busy = True
             self.attempts += 1
             try:
                 text = await self.model_summarizer.summarize(transcript, max_chars=max_chars)
-                if text.strip():
+                if isinstance(text, str) and text.strip():
+                    self._failures = 0
+                    self._retry_at = 0.0
                     return text
-                logger.warning("[Memory] 模型摘要为空，使用提取式摘要。")
+                raise ValueError("empty summary")
             except Exception as error:
-                logger.warning("[Memory] 模型摘要失败，使用提取式摘要：%s", type(error).__name__)
-            self.fallbacks += 1
-            logger.warning("[Memory] 摘要降级累计 fallback=%d attempts=%d", self.fallbacks, self.attempts)
+                self._failures += 1
+                delay = min(1800, self._retry_seconds * 2 ** min(self._failures - 1, 4))
+                self._retry_at = self._clock() + delay
+                self.fallbacks += 1
+                from ..llm_client import LLMError
+                safe_reasons = {"SUMMARY_SHAPE", "SUMMARY_CHOICE", "SUMMARY_OUTPUT_LIMIT",
+                                "SUMMARY_FINISH_REASON", "SUMMARY_CONTENT", "SUMMARY_EMPTY", "SUMMARY_TIMEOUT"}
+                reason = (error.detail if isinstance(error, LLMError) and error.detail in safe_reasons else
+                          "LLM_ERROR" if isinstance(error, LLMError) else type(error).__name__)
+                logger.warning("[Memory] 模型摘要失败，使用提取式摘要 reason=%s retry_seconds=%.0f fallback=%d attempts=%d",
+                               reason, delay, self.fallbacks, self.attempts)
+            finally:
+                self._busy = False
         return await self.fallback.summarize(transcript, max_chars=max_chars)
 
 
@@ -235,7 +259,7 @@ async def compact_if_needed_async(
             "summarizer": summarizer.name,
         })
         end = session.append(EventType.COMPACTION_END, {"turn": current_turn, "error": None})
-        logger.info("[Memory] 压缩完成 turns=%s events=%d tokens=%d->%d summarizer=%s",
+        logger.info("[Memory] 压缩完成 turns=%s events=%d context_before_tokens=%d summary_tokens=%d summarizer=%s",
                     selected_turns, len(selected), tokens_before, tokens_after, summarizer.name)
         return CompactionResult(summary=summary, shadowed_seqs=tuple(shadowed),
                                 tokens_before=tokens_before, tokens_after=tokens_after,

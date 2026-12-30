@@ -1,6 +1,7 @@
 """有界区域矿脉采集：批次、拾取、垫块回收及独立复查均经现有工具。"""
 import asyncio
 import math
+import copy
 
 from app.execution.manager import ExecutionError, inventory_counts
 from ..explore_and_find import distance, player, position
@@ -290,7 +291,7 @@ class RegionVein(_MineVein):
             self.progress("incomplete")
             raise
 
-    async def run_region(self) -> dict:
+    async def prepare_region(self) -> dict | None:
         world = await self.snapshot()
         self.data["origin"], self.data["dimension"] = player(world)
         self.data["search_center"] = self.data["origin"]
@@ -322,8 +323,26 @@ class RegionVein(_MineVein):
         if self.p.mode == "whole_vein" and (region["targetCount"] > self.p.max_blocks or
                 region["solidCount"] - region["targetCount"] > self.data["clear_budget"]):
             self.fail("REGION_BUDGET_INSUFFICIENT")
+        initial = await self.fixed_read(self.data["bounds"])
+        if initial["solidCount"] != region["solidCount"] or initial["targetCount"] != region["targetCount"]:
+            self.fail("REGION_CHANGED")
+
+    async def run_region(self) -> dict:
+        continuation = self.runtime.continuation()
+        if continuation and continuation.get("kind") == "work_recovery":
+            from app.orchestration import work_recovery
+            self.data.update(copy.deepcopy(continuation["data"]))
+            checked = await self.fixed_read(self.data["bounds"])
+            try:
+                work_recovery.check_scope(work_recovery.value({"work_progress": continuation}), checked)
+            except work_recovery.ProgressError as error:
+                self.fail(error.code)
+        else:
+            ready = await self.prepare_region()
+            if ready is not None:
+                return ready
         await self.enter_region()
-        for _ in range(self.p.max_batches):
+        for _ in range(max(0, self.p.max_batches - self.data["batches"])):
             await self.update_count()
             if self.goal_reached():
                 break

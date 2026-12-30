@@ -65,3 +65,5 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test-mine-vein.ps1
 - 超时/取消/断线不回滚已挖方块；不确定后不发后续副作用。失败记录包含已挖数量、区域和未回收垫块。不会自动转挖另一脉。
 
 先验收裸露矿、混合石头区域、高处矿与垫块回收、拾取障碍、无镐、预算不足和执行中停止，再回归聊天/跟随/合成/投炉。自动化与回环HTTP不等同真实Minecraft测试。
+
+自然语言Runtime的区域续做：开挖前额外固定读取一次原包围盒的全部剩余方块，结合真实 `dugBlocks/placedBlocks` 保存预期现场。确定失败且证据完整、无未回收垫块时，“继续”沿用原种子、原包围盒、初始库存、已挖列表及剩余预算；租约内复查全部剩余坐标/名称后才继续，不再搜索/扩张矿脉。quantity仍使用原count总数；whole_vein仍需原整脉清空及累计掉落入包。未知/取消/超时、垫块遗留、现场或背包变化、证据超限要求核对；旧adjacent前沿不自动恢复。独立HTTP/脚本仍为新任务，详见 `docs/task-runtime.md`。

@@ -215,6 +215,42 @@ class SmeltTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.calls("furnace_take_output"))
         self.assertNotIn("furnace_take_output", SmeltItem.required_tools)
 
+    async def test_terminal_uncertain_fuel_is_projected_from_real_skill_and_rechecked_read_only(self):
+        from app.orchestration.smelt_confirmation import smelt_load_probe, confirm_smelt_load
+        self.node.never_progress = True
+        original = self.node.handle
+
+        def delayed_fuel(request):
+            before = copy.deepcopy(self.node.furnaces[0])
+            response = original(request)
+            if request.url.path != "/api/tools/execute" or response.status_code != 200:
+                return response
+            payload, body = json.loads(request.content), response.json()
+            if payload["tool"] == "furnace_add_fuel" and body["data"]["success"]:
+                args = payload["arguments"]
+                body["data"]["data"].update(status="uncertain", operation="add_fuel", item=args["fuel_name"],
+                    requested=args["count"], automaticSelection=False, burnObserved=False,
+                    before=before, furnace=copy.deepcopy(self.node.furnaces[0]))
+                self.node.receipts[payload["requestId"]]["result"] = copy.deepcopy(body["data"])
+            return httpx.Response(200, json=body)
+
+        self.executor.client.transport = httpx.MockTransport(delayed_fuel)
+        result = await self.finish()
+        self.assertEqual(result["status"], "uncertain")
+        self.assertFalse(result["success"])
+        original_result = copy.deepcopy(result)
+        probe = smelt_load_probe({"tool": "execute_skill", "success": False, "data": result, "error": result["error"]},
+                                 self.request().arguments)
+        self.assertIsNotNone(probe, result)
+        proof = confirm_smelt_load(probe, copy.deepcopy(self.node.furnaces[0]), self.node.world())
+        self.assertTrue(proof["skill_completed"])
+        self.assertFalse(proof["smelting_completed"])
+        self.assertEqual(len(self.calls("furnace_add_input")), 1)
+        self.assertEqual(len(self.calls("furnace_add_fuel")), 1)
+        self.assertFalse(self.calls("furnace_take_output"))
+        self.assertEqual(result, original_result)
+        self.assertFalse(self.node.leased)
+
     async def test_existing_products_are_untouched_and_not_claimed_as_new_production(self):
         self.node.inventory["iron_ingot"] = 10
         result = await self.finish()

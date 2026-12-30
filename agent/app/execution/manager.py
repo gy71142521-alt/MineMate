@@ -294,7 +294,7 @@ class TaskManager:
                 raise ExecutionError("UNCONFIRMED_REQUEST", uncertain=True) from receipt_error
         entry["result"] = copy.deepcopy(result)
         data = result.get("data") or {}
-        error_code = (result.get("error") or {}).get("code", "TOOL_FAILED")
+        error_code = (result.get("error") or {}).get("code") or ("TOOL_FAILED" if not result["success"] else None)
         logger.info("[Execution] 工具调用完成 task=%s tool=%s request_id=%s success=%s status=%s error=%s elapsed_ms=%d",
                     record["task_id"], name, request_id, result["success"], data.get("status"),
                     error_code if not result["success"] else "-",

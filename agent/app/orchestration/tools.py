@@ -9,7 +9,7 @@ from __future__ import annotations
 from copy import deepcopy
 import json
 
-from .models import UpdatePlanArgs
+from .models import FinishArgs, UpdatePlanArgs
 
 SINGLE_CONTROL_CALL_RULE = (
     "execute_skill、update_plan、finish_task 每次必须单独调用："
@@ -81,18 +81,14 @@ FINISH_TOOL = {
     "function": {
         "name": "finish_task",
         "description": SINGLE_CONTROL_CALL_RULE + "结束当前任务。只有真正完成、部分完成或无法继续时才调用；不要用一段普通文字代替结束。summary 是给玩家的自然聊天，不要写坐标、材料清单或系统状态。",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "status": {"type": "string", "enum": ["completed", "partial", "blocked"]},
-                "summary": {"type": "string", "minLength": 1, "maxLength": 300},
-                "remaining": {"type": "string", "maxLength": 300},
-            },
-            "required": ["status", "summary"],
-            "additionalProperties": False,
-        },
+        "parameters": FinishArgs.model_json_schema(),
     },
 }
+FINISH_TOOL["function"]["description"] += (
+    " reason说明停止原因：waiting_player等补料/玩家到场，waiting_world等世界条件，"
+    "clarification缺少明确目标，unsupported能力不支持，partial部分完成，"
+    "cancelled玩家取消；不得用completed掩盖未知结果。"
+)
 
 
 UPDATE_PLAN_TOOL = {

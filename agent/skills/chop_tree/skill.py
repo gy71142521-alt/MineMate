@@ -1,6 +1,7 @@
 """按树根→向上砍→每轮跳搭三格→回收原木垫柱的确定性流程。"""
 import asyncio
 import math
+import copy
 
 from app.execution.manager import ExecutionError, inventory_counts
 from ..base import Skill
@@ -250,15 +251,26 @@ class _ChopTree:
     async def execute(self) -> dict:
         world = await self.world()
         _, self.data["dimension"] = player(world)
-        args = {"radius": self.p.search_radius, "max_height": self.p.max_height}
-        if self.p.root_position:
-            args["root_position"] = self.p.root_position.model_dump()
-        if self.p.block_name:
-            args["block_name"] = await self.resolve(self.p.block_name, "block")
-        tree = await self.call("inspect_tree", args)
-        if tree.get("complete") is not True or tree.get("shape") != "single_column" or not tree.get("trunk"):
-            self.fail("INVALID_TREE_RESULT")
-        self.data.update(tree=tree, item_name=tree["itemName"], initial_count=inventory_counts(world).get(tree["itemName"], 0))
+        continuation = self.runtime.continuation()
+        if continuation and continuation.get("kind") == "work_recovery":
+            from app.orchestration import work_recovery
+            self.data.update(copy.deepcopy(continuation["data"]))
+            tree = self.data["tree"]
+            checked = await self.call("inspect_tree", {"root_position": tree["root"], "block_name": tree["blockName"], "height": tree["height"]})
+            try:
+                work_recovery.check_scope(work_recovery.value({"work_progress": continuation}), checked)
+            except work_recovery.ProgressError as error:
+                self.fail(error.code)
+        else:
+            args = {"radius": self.p.search_radius, "max_height": self.p.max_height}
+            if self.p.root_position:
+                args["root_position"] = self.p.root_position.model_dump()
+            if self.p.block_name:
+                args["block_name"] = await self.resolve(self.p.block_name, "block")
+            tree = await self.call("inspect_tree", args)
+            if tree.get("complete") is not True or tree.get("shape") != "single_column" or not tree.get("trunk"):
+                self.fail("INVALID_TREE_RESULT")
+            self.data.update(tree=tree, item_name=tree["itemName"], initial_count=inventory_counts(world).get(tree["itemName"], 0))
         source = await self.call("inspect_mining_sources", {"item_name": tree["itemName"], "block_name": tree["blockName"], "max_results": 16})
         if not any(e.get("name") == tree["blockName"] for e in source.get("sources", [])):
             self.fail("MINING_SOURCE_MISMATCH")

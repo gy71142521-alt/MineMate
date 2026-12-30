@@ -107,6 +107,8 @@ function startBot(config, { createBot = mineflayer.createBot, createMovement = c
   bot.tools = createToolSystem(bot, { movement, perception, ownerUsername: config.ownerUsername, logger });
   bot.tools.guardMovement();
   const agent = config.agent?.enabled ? createAgent(config.agent, { logger }) : undefined;
+  bot.on('death', () => agent?.cancelAll?.());
+  bot.on('respawn', () => agent?.cancelAll?.());
   bot.once('end', () => agent?.dispose());
   bot.once('kicked', () => agent?.dispose());
   registerChatEvents(bot, logger, movement, perception, agent);

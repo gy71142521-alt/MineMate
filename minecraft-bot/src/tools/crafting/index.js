@@ -29,24 +29,37 @@ function registerCrafting(registry) {
       const onWindow = (window) => { if (ctx.signal.aborted) bot.closeWindow(window); };
       bot.on('windowOpen', onWindow);
       ctx.cleanup(() => { if (bot.currentWindow) return bot.closeWindow(bot.currentWindow); });
+      let confirmedOperations = 0;
+      // craft() may resolve before the final inventory update arrives. Do not
+      // start the next batch against that stale view or resend a partial batch.
       try {
         for (let i = 0; i < operations; i++) {
           await ctx.step(() => bot.craft(recipe, 1, table));
-          // Mineflayer 4.39 关闭工作台前同步窗口，但 2×2 背包合成只完成了本地点击。
-          // 先让本轮槽位更新落地，再复用同一同步接口读取服务端库存，禁止盲发下一轮。
+          // 背包2×2合成需主动读取服务端窗口；工作台合成由Mineflayer自行同步。
+          // 同步完成后仍有界等待库存稳定，不重发本批合成。
           if (!table && typeof bot._syncWindow === 'function') {
             await ctx.pause(100);
             await ctx.step(() => bot._syncWindow(bot.inventory));
           }
-          const actualIncrease = count(bot, a.item_name) - before;
-          if (actualIncrease !== (i + 1) * recipe.result.count || bot.inventory.selectedItem) {
-            return state('uncertain', { item: a.item_name, requested: a.count, expected, actualIncrease, attempted: i + 1 });
+          let stable = 0;
+          for (let poll = 0; poll < 30; poll++) {
+            await ctx.pause(50);
+            const reached = count(bot, a.item_name) - before === (i + 1) * recipe.result.count
+              && !bot.inventory.selectedItem;
+            stable = reached ? stable + 1 : 0;
+            if (stable >= 3) break;
           }
+          if (stable < 3) break;
+          confirmedOperations++;
         }
       }
       finally { bot.removeListener('windowOpen', onWindow); if (bot.currentWindow) await bot.closeWindow(bot.currentWindow); }
       const delta = count(bot, a.item_name) - before;
-      return state(delta >= expected ? 'completed' : 'uncertain', { item: a.item_name, requested: a.count, expected, actualIncrease: delta });
+      const confirmed = confirmedOperations === operations && delta === expected && !bot.inventory.selectedItem;
+      ctx.logger?.log(`[Craft] item=${a.item_name} before=${before} after=${before + delta} expected=${expected} actual=${delta} batches=${confirmedOperations}/${operations} confirmed=${confirmed}`);
+      return state(confirmed ? 'completed' : 'uncertain', { item: a.item_name, requested: a.count, expected,
+        actualIncrease: delta, beforeCount: before, afterCount: before + delta, confirmedOperations, operations,
+        confirmation: confirmed ? 'inventory_observed' : 'inventory_not_confirmed' });
     }
   });
   registry.register({ name: 'smelt_item', description: '分阶段操作普通熔炉：start 放入原料燃料并返回 pending；status 查进度；take 取出已确认的整批产物。',

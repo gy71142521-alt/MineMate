@@ -116,8 +116,11 @@ def record_step(plan: PlanDecision, result: dict) -> None:
     if not result.get("success") or data.get("status") != "completed" or verification.get("verified") is not True:
         return
     item = (data.get("data") or {}).get("item_name")
+    completed = {step.step_id for step in plan.steps if step.status == "done"}
     for step in plan.steps:
         if not step.skill or step.skill != data.get("skill") or step.status == "done":
+            continue
+        if any(dependency not in completed for dependency in step.depends_on):
             continue
         if step.verify_inventory:
             if item and item != step.verify_inventory.item:
@@ -145,6 +148,7 @@ class Evidence:
     initial: dict = field(default_factory=dict)
     goal: Goal = field(default_factory=Goal)
     actions: set[str] = field(default_factory=set)
+    historical_actions: set[str] = field(default_factory=set)
     verified_skills: set[str] = field(default_factory=set)
     last_failure: bool = False
     last_failure_tool: str | None = None
@@ -153,6 +157,33 @@ class Evidence:
     loading: bool = False
     removal_only: bool = False
     inferred: InventoryCheck | None = None
+
+    def restore_completed_actions(self, ledger: list[dict]) -> set[str]:
+        """Restore historical work, never current Skill or inventory verification.
+
+        Intermediate materials may already have been consumed by later steps.
+        Only deterministic, successful Skill receipts from this goal count;
+        reconciled effects of a failed Skill remain a failure history.
+        """
+        restored = set()
+        for entry in ledger:
+            if (entry.get("kind") != "skill" or entry.get("status") != "completed"
+                    or entry.get("name") not in {"gather_resource", "craft_item", "mine_vein", "chop_tree"}
+                    or any(entry.get(key) is True for key in ("history_retired", "work_retired"))):
+                continue
+            evidence = entry.get("evidence") or {}
+            if not isinstance(evidence, dict):
+                continue
+            verification = evidence.get("verification") or {}
+            if not isinstance(verification, dict):
+                continue
+            if (evidence.get("success") is not True or evidence.get("status") != "completed"
+                    or evidence.get("error_code") or evidence.get("requires_inspection")
+                    or evidence.get("skill_completed") is False or verification.get("verified") is not True):
+                continue
+            restored.add(entry["name"])
+        self.historical_actions.update(restored)
+        return restored
 
     def needs_action(self, message: str) -> bool:
         return (self.goal.kind in {"action", "inventory"} or self.goal.kind != "query" and self.goal.required_skill is not None
@@ -219,6 +250,12 @@ class Evidence:
             self.last_failure = False
 
     def check(self, message: str, final: dict) -> str | None:
+        # History can explain consumed intermediates only when this turn has
+        # an independent final-goal criterion. Legacy auto goals without one
+        # must not complete merely from past work and an unrelated new action.
+        final_criterion = (self.goal.verify_inventory or self.inferred
+                           or self.goal.required_skill in self.verified_skills)
+        actions = self.actions | (self.historical_actions if final_criterion else set())
         optional_transfer_failure = (self.goal.kind == "action"
             and self.goal.required_skill in {"withdraw_items", "deposit_items"}
             and self.goal.required_skill in self.verified_skills
@@ -229,14 +266,14 @@ class Evidence:
             return "目标技能没有通过核验。"
         if self.goal.kind == "query" and not self.observed and not self.initial:
             return "没有可用的现场信息。"
-        if self.needs_action(message) and not self.actions and not self.goal.verify_inventory:
+        if self.needs_action(message) and not actions and not self.goal.verify_inventory:
             return "没有已确认的操作结果。"
         pickup_goal = re.sub(r"(?:不要|不用|无需|不许|禁止|不能|别)(?:再|去|自动|擅自)?(?:采集|收集|捡起|拾取)", "", message)
         if self.needs_action(message) and re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", pickup_goal, re.I):
-            if not self.actions.intersection({"collect_item", "gather_resource", "chop_tree", "mine_vein", "withdraw_items", "furnace_take_output"}) and not self.goal.verify_inventory:
+            if not actions.intersection({"collect_item", "gather_resource", "chop_tree", "mine_vein", "withdraw_items", "furnace_take_output"}) and not self.goal.verify_inventory:
                 return "没有确认材料入包。"
         if self.needs_action(message) and re.search(r"合成|制作|做[一0-9个把]|\b(craft|make)\b", message, re.I):
-            if "craft_item" not in self.actions:
+            if "craft_item" not in actions:
                 return "没有确认合成结果。"
         if not isinstance(final, dict) or not isinstance(self.initial, dict):
             return "无法读取现场状态。"

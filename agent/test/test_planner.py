@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from app.orchestration import Planner
-from app.orchestration.models import PlanDecision
+from app.orchestration.models import PlanDecision, PlanStep
 from app.orchestration.tools import execute_skill_tool
 from app.llm_client import LLMError, PLAN_INITIAL_TOKENS, PLAN_MAX_TOKENS
 from app.orchestration.prompts import planner_system
@@ -125,6 +125,37 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("steps.0.required_skill", feedback)
         self.assertIn("model_type", feedback)
         self.assertIn("extra_forbidden", feedback)
+
+    def test_plan_steps_get_stable_serial_dependencies_when_omitted(self):
+        plan = PlanDecision.model_validate({
+            "mode": "plan", "goal": "长任务",
+            "steps": [
+                {"title": "准备", "success_criteria": "准备完成"},
+                {"title": "执行", "success_criteria": "执行完成"},
+                {"title": "核验", "success_criteria": "核验完成"},
+            ],
+        })
+        self.assertEqual([step.step_id for step in plan.steps], ["step_1", "step_2", "step_3"])
+        self.assertEqual([step.depends_on for step in plan.steps], [[], ["step_1"], ["step_2"]])
+
+    def test_plan_rejects_forward_or_duplicate_step_dependencies(self):
+        with self.assertRaises(ValueError):
+            PlanDecision.model_validate({
+                "mode": "plan", "goal": "错误依赖",
+                "steps": [
+                    {"step_id": "step_1", "title": "准备", "success_criteria": "完成",
+                     "depends_on": ["step_2"]},
+                    {"step_id": "step_2", "title": "执行", "success_criteria": "完成"},
+                ],
+            })
+        with self.assertRaises(ValueError):
+            PlanDecision.model_validate({
+                "mode": "plan", "goal": "重复ID",
+                "steps": [
+                    {"step_id": "step_1", "title": "准备", "success_criteria": "完成"},
+                    {"step_id": "step_1", "title": "执行", "success_criteria": "完成"},
+                ],
+            })
 
     async def test_repeated_truncation_still_stops_at_attempt_limit(self):
         error = LLMError(502, "LLM_INVALID_PLAN", "truncated", diagnostics={"reason": "PLAN_OUTPUT_LIMIT"})

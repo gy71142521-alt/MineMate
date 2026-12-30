@@ -34,6 +34,9 @@ class Settings:
     memory_compaction_threshold: float = 0.75
     memory_retain_turns: int = 6
     memory_max_summary_chars: int = 4000
+    memory_summary_max_tokens: int = 4096
+    memory_summary_timeout: float = 12
+    memory_summary_retry_seconds: float = 300
     memory_max_tool_result_chars: int = 4000
     memory_session_idle_days: float = 30
     memory_auto_compact: bool = True
@@ -163,6 +166,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
         memory_compaction_threshold=bounded_ratio("MEMORY_COMPACTION_THRESHOLD", 0.75),
         memory_retain_turns=bounded_int_range("MEMORY_RETAIN_TURNS", 6, 1, 64),
         memory_max_summary_chars=bounded_int_range("MEMORY_MAX_SUMMARY_CHARS", 4000, 256, 16000),
+        memory_summary_max_tokens=bounded_int_range("MEMORY_SUMMARY_MAX_TOKENS", 4096, 256, 8192),
+        memory_summary_timeout=bounded_number("MEMORY_SUMMARY_TIMEOUT", 12, 120),
+        memory_summary_retry_seconds=bounded_number("MEMORY_SUMMARY_RETRY_SECONDS", 300, 1800),
         memory_max_tool_result_chars=bounded_int_range("MEMORY_MAX_TOOL_RESULT_CHARS", 4000, 256, 32000),
         memory_session_idle_days=bounded_non_negative("MEMORY_SESSION_IDLE_DAYS", 30, 3650),
         memory_auto_compact=auto_compact == "true",

@@ -11,6 +11,7 @@ from app.orchestration import AgentRuntime, PlanDecision, PlanStep
 from app.orchestration.runtime import RuntimeState
 from app.tool_loop import ToolCall
 from skills.catalog import create_skill_registry
+from skills.runtime import SkillSubmissionRejected
 
 
 def empty_schema():
@@ -332,7 +333,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(state.tool_calls, 2)
 
     async def test_skill_failed_attempts_count_once_and_cannot_exceed_round_limit(self):
-        for failure in (LLMError(422, "INVALID_SKILL_ARGUMENT", "参数无效。"), RuntimeError("mock")):
+        for failure in (SkillSubmissionRejected(422, "INVALID_SKILL_ARGUMENT", "参数无效。"), RuntimeError("mock")):
             with self.subTest(failure=type(failure).__name__):
                 runtime, _, _, skills = self.skill_runtime()
                 runtime.settings = replace(runtime.settings, task_max_tool_calls=2)
@@ -344,7 +345,15 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                     await runtime._execute_skill(MessageRequest(player="Steve", message="合成木棍"),
                                                  state, messages, None, call, arguments)
                 self.assertEqual(state.tool_calls, 2)
-                self.assertEqual(skills.submit.await_count, 2)
+                if isinstance(failure, SkillSubmissionRejected):
+                    self.assertEqual(skills.submit.await_count, 2)
+                    self.assertFalse(state.effects_unsettled)
+                else:
+                    # A submitted operation with an unexpected error is not a
+                    # safe retry. The refused retry still consumes one slot.
+                    self.assertEqual(skills.submit.await_count, 1)
+                    self.assertTrue(state.effects_unsettled)
+                    self.assertTrue(state.uncertain)
                 self.assertEqual(json.loads(messages[-1]["content"])["error"]["code"], "CALL_LIMIT")
 
     async def test_skill_internal_failure_keeps_real_call_count_and_error(self):
@@ -749,6 +758,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 if self.calls == 1:
                     self.runtime.steer("Steve", "换个目标，去做木镐")
                     return {"tool_calls": [tool_call("demo")]}
+                if self.calls == 2:
+                    return {"tool_calls": [tool_call("demo", identity="new-goal")]}
                 return {"tool_calls": [finish_call("换成木镐了。")]}
 
         fake = SteerLLM()
@@ -756,6 +767,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         runtime.llm = fake
         result = await runtime.run(MessageRequest(player="Steve", message="去做石镐"))
         self.assertEqual(result["reply"], "换成木镐了。")
+        # Only the fresh decision may execute; the old response is discarded.
+        self.assertEqual(runtime.client.execute.await_count, 1)
         self.assertTrue(any("[玩家插话]" in str(message.get("content", "")) for message in fake.seen[1]))
 
     async def test_steering_before_finish_defers_finish_until_seen(self):

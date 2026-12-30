@@ -56,7 +56,7 @@ Steve 换为实际请求玩家名。需要续接同工艺炉子时添加 `-UseEx
 - 总可用容量不足返回 INSUFFICIENT_FURNACE_CAPACITY，并保留 input_submitted_count、remaining_input、逐炉记录和真实工具账本；部分投料不标为成功。
 - 燃料只使用 Node 配方返回的规则。先扣除炉内已有数量，预留本次原料；弱燃料总需求可能超过一栈，首次最多放 64，未放部分以 fuel_pending_count 和每炉 fuel_reserved 记录。只在本次多炉分配中避免重复承诺，不构成任务结束后的背包锁定。
 - requires_fuel_followup=true 表示之后仍须加燃料或检查余量；已观察到燃烧但无法确认剩余容量时，fuel_status=remaining_capacity_unknown。不声称当前燃料能完成全部加工，也不自动回来补料。
-- 每炉原料只提交一次，未知结果或响应丢失复用原回执，不重投。取消、超时、断线或换维度会终止后续调用，已投材料留炉内，不回滚或跨重启恢复。
+- 每炉原料只提交一次，未知结果或响应丢失复用原回执，不重投。取消、超时、断线或换维度会终止后续调用，已投材料留炉内，不回滚或自动恢复原程序。自然语言任务中单炉已完整投料、末尾有真实未确认终态回执时，玩家明确“继续”可由 Runtime 只读复查并复用本 Skill 四项验收；不补投，不把投料当成产品入包。多炉部分完成、燃料待补及无回执仍需人工核对，见 docs/task-runtime.md。
 
 结果中 furnaces 记录位置、既有原料/产品、实际新增量、燃料计划及已投量、待补量、before_furnace/loaded_furnace；执行 ID 可查询本次投料记录。兼容的 output_taken、actual_increase、polls、fuel_refills 均为 0，不表示检测到整个加工完成。
 

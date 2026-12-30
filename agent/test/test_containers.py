@@ -196,6 +196,56 @@ inventoryObserved:true,observedAt:1234,...classifySlots(reg,[{name:'diamond',cou
         self.assertEqual(self.node.withdrawn["iron_ingot"], 3)
         self.assertEqual(result["data"]["requests"][0]["taken"], 3)
 
+    async def test_real_withdraw_skill_receipts_support_remaining_quantity_after_stock_replenishment(self):
+        from app.orchestration.execution_ledger import begin_operation, settle_operation
+        from app.orchestration.withdrawal_progress import progress_value, remaining_arguments, withdrawal_receipt, advance_progress
+        self.node.inventory = {"iron_ingot": 1}
+        self.node.observation["items"].append({"name": "iron_ingot", "count": 2, "slot": 4})
+        self.node.observation["classification"]["slotCounts"]["minerals"] += 1
+        self.node.observation["classification"]["occupiedSlots"] += 1
+        self.store.observe("test-world", "overworld", self.node.observation)
+        original = self.node.handle
+
+        def full_transfer_receipt(request):
+            before_inventory = dict(self.node.inventory)
+            before_stock = copy.deepcopy(self.node.observation["items"])
+            response = original(request)
+            if request.url.path != "/api/tools/execute" or response.status_code != 200:
+                return response
+            payload, body = json.loads(request.content), response.json()
+            if payload["tool"] == "transfer_item" and body["data"]["success"]:
+                item = payload["arguments"]["item_name"]
+                data = body["data"]["data"]
+                data.update(moved=data["inventoryDelta"], inventoryBefore=before_inventory.get(item, 0),
+                            inventoryAfter=self.node.inventory.get(item, 0),
+                            containerBefore=sum(i["count"] for i in before_stock if i["name"] == item),
+                            containerAfter=sum(i["count"] for i in self.node.observation["items"] if i["name"] == item))
+                self.node.receipts[payload["requestId"]]["result"] = copy.deepcopy(body["data"])
+            return httpx.Response(200, json=body)
+
+        self.executor.client.transport = httpx.MockTransport(full_transfer_receipt)
+        requested = [{"item_name": "iron_ingot", "count": 5}]
+        partial = await self.finish_withdraw(requested)
+        self.assertEqual(partial["error"]["code"], "ITEMS_INSUFFICIENT")
+        raw = {"tool": "execute_skill", "success": False, "data": partial, "error": partial["error"]}
+        entry = settle_operation(begin_operation("root", "skill", "withdraw_items", {"items": requested}), "failed", raw)
+        value = progress_value(entry)
+        effective = remaining_arguments(value, {"items": requested}, ["iron_ingot"])
+        self.assertEqual(effective["items"][0]["count"], 3)
+        for item in self.node.observation["items"]:
+            if item["name"] == "iron_ingot":
+                item["count"] = 3
+        complete = await self.finish_withdraw(effective["items"], request_id="continue")
+        self.assertTrue(complete["success"], complete)
+        second = {"tool": "execute_skill", "success": True, "data": complete, "error": None}
+        receipt = withdrawal_receipt(second, effective)
+        updated = advance_progress(value, receipt, "next")
+        self.assertEqual(updated["targets"][0]["taken"], 5)
+        self.assertEqual(self.node.inventory["iron_ingot"], 6)
+        self.assertEqual(self.node.withdrawn["iron_ingot"], 5)
+        self.assertEqual([a["count"] for n, a in self.node.calls if n == "transfer_item"], [2, 3])
+        self.assertFalse(self.node.leased)
+
     async def test_scan_real_category_data_persists_without_any_item_modifications(self):
         result = await self.finish()
         self.assertTrue(result["success"], result)
