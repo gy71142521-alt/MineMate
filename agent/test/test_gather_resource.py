@@ -93,6 +93,8 @@ class GatheringNode(MockNode):
                 data.update(cleared=1, clearedBlocks=[{"name": "stone", "position": args["position"]}], remainingBlocked=False)
             else:
                 data.update(cleared=0, clearedBlocks=[], remainingBlocked=False)
+        elif name == "inspect_scout_route":
+            data["waypoint"] = {"x": 18, "y": 64, "z": 0}
         elif name == "goto_position":
             if self.fail_navigation:
                 fail("NAVIGATION_FAILED")
@@ -177,15 +179,81 @@ class GatherTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.names().count("collect_item"), 2)
         self.assertTrue(result["verification"]["verified"])
 
+    async def test_exploration_rechecks_grass_after_changing_view(self):
+        self.node.optional_drop = self.node.auto_pickup = True
+        self.node.item_name, self.node.block_name = "wheat_seeds", "short_grass"
+        self.node.blocks = [{"name": "short_grass", "position": {"x": 20, "y": 64, "z": 0}}]
+        result = await self.finish({"count": 1, "explore": True, "max_blocks": 1})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(result["data"]["attempt_count"], 1)
+        self.assertEqual([n for n in self.names() if n in {"find_block", "inspect_scout_route", "goto_position", "mine_block"}],
+                         ["find_block", "inspect_scout_route", "goto_position", "find_block", "mine_block"])
+
+    async def test_scout_does_not_return_to_a_previously_skipped_plant(self):
+        from skills.scouting import scout
+        from unittest.mock import AsyncMock, Mock
+        old = {"x": -38, "y": 63, "z": 460}
+        new = {"x": -9, "y": 64, "z": 510}
+        task = Mock(data={}, call=AsyncMock(side_effect=[
+            {"waypoint": old, "observed": old}, {"waypoint": new}, {},
+        ]))
+        await scout(task, {"x": -184, "y": 68, "z": 385}, block="short_grass", attempted={(-38, 63, 460)})
+        self.assertEqual(task.data["waypoints"], [new])
+        self.assertEqual([c.args[0] for c in task.call.await_args_list],
+                         ["inspect_scout_route", "inspect_scout_route", "goto_position"])
+        self.assertNotIn("block_name", task.call.await_args_list[1].args[1])
+
+    async def test_scout_avoids_recent_ground_but_keeps_new_leads_and_only_detours(self):
+        from skills.scouting import scout
+        from unittest.mock import AsyncMock, Mock
+        start, old, here, new = [{"x": x, "y": 64, "z": 3} for x in (10, -21, -53, -85)]
+        for point, observed, alternative, expected in (
+                (old, None, new, new), ({**old, "z": 5}, None, new, new),
+                (start, None, new, new), (start, None, None, start),
+                (start, {"x": 12, "y": 64, "z": 4}, new, start)):
+            results = [{"waypoint": point, "observed": observed}]
+            if not observed:
+                results.append({"waypoint": alternative})
+            task = Mock(data={"waypoints": [old, here]}, call=AsyncMock(side_effect=[*results, {}]))
+            await scout(task, start, trees=True)
+            self.assertEqual(task.data["waypoints"][-1], expected)
+            self.assertEqual(task.call.await_count, len(results) + 1)
+            if not observed:
+                self.assertEqual(task.call.await_args_list[1].args[1]["avoid"], point)
+            self.assertEqual(task.call.await_args_list[-1].args[0], "goto_position")
+
+    async def test_no_implicit_exploration_when_grass_is_missing(self):
+        self.node.optional_drop = True
+        self.node.blocks = []
+        result = await self.finish({"count": 1})
+        self.assertFalse(result["success"])
+        self.assertNotIn("inspect_scout_route", self.names())
+        self.assertNotIn("goto_position", self.names())
+
     async def test_optional_drop_skips_only_confirmed_empty_attempts(self):
         self.node.optional_drop = self.node.auto_pickup = True
         self.node.empty_drops = 2
         result = await self.finish({"count": 1})
         self.assertTrue(result["success"], result)
         self.assertEqual(self.names().count("mine_block"), 3)
+        self.assertEqual(self.names().count("find_block"), 1)
+        self.assertEqual(self.names().count("inspect_block"), 3)
+        self.assertEqual(self.names().count("nearby_entities"), 2)
         self.assertEqual(result["data"]["current_count"], 1)
         self.assertNotIn("clear_path", self.names())
         self.assertNotIn("collect_item", self.names())
+
+    async def test_grass_after_walking_uses_nearby_positions_only_and_rechecks_each(self):
+        self.node.optional_drop = self.node.auto_pickup = True
+        self.node.blocks = [{"name": self.node.block_name, "position": {"x": x, "y": 64, "z": 0}}
+                            for x in (6, 7, 14)]
+        self.node.empty_drops = 1
+        result = await self.finish({"count": 2})
+        self.assertTrue(result["success"], result)
+        self.assertEqual(self.names().count("goto_position"), 2)
+        self.assertEqual(self.names().count("find_block"), 2)
+        self.assertEqual(self.names().count("inspect_block"), 3)
+        self.assertEqual(self.names().count("mine_block"), 3)
 
     async def test_optional_drop_max_blocks_and_uncertain_result(self):
         self.node.optional_drop = True

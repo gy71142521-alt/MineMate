@@ -35,6 +35,45 @@ class GatherRecoveryTests(unittest.IsolatedAsyncioTestCase):
     request = gather.GatherTests.request
     finish = gather.GatherTests.finish
 
+    async def test_optional_drops_keep_remaining_budget_and_avoid_failed_stand(self):
+        self.node.inventory = {}
+        self.node.item_name, self.node.block_name = "wheat_seeds", "short_grass"
+        self.node.optional_drop = self.node.auto_pickup = self.node.no_stands = True
+        self.node.blocks = [{"name": "short_grass", "position": {"x": x, "y": 64, "z": 0}}
+                            for x in (2, 7, -10)]
+        args = {"resource": "wheat_seeds", "count": 2, "explore": True, "max_blocks": 3}
+        first = await self.finish(args, max_tool_calls=7)
+        self.assertEqual(first["error"]["code"], "CALL_LIMIT")
+        value, raw = contract(first, args)
+        self.assertEqual(value.data["remaining_attempts"], 1)
+        root = {"name": value.skill, "work_progress": value.model_dump()}
+        self.assertTrue(recovery.can_detour(root, {(7, 64, 0)}))
+        self.assertFalse(recovery.can_detour(root, {(7, 64, 0), (9, 64, 0)}))
+        for variant in ("no_gain", "no_permission", "not_optional", "wrong_reason", "unsettled"):
+            with self.subTest(variant=variant):
+                bad = copy.deepcopy(raw)
+                params = args.copy()
+                evidence = bad["data"]["data"]["recovery_observation"]
+                if variant == "no_gain":
+                    evidence["after"] = evidence["before"]
+                elif variant == "no_permission":
+                    params["explore"] = False
+                elif variant == "not_optional":
+                    bad["data"]["steps"][1]["result"]["data"]["sources"][0]["optionalDrop"] = False
+                elif variant == "wrong_reason":
+                    bad["error"]["code"] = "ITEM_UNREACHABLE"
+                else:
+                    bad["data"]["steps"][-1]["status"] = "uncertain"
+                self.assertFalse((recovery.capture(bad, params) or {}).get("data"))
+        self.node.no_stands = False
+        self.node.calls.clear()
+        second = await resume(self.manager, value)
+        self.assertTrue(second["success"], second.get("error"))
+        self.assertEqual(second["data"]["attempt_limit"], 1)
+        self.assertEqual(self.node.inventory, {"wheat_seeds": 2})
+        self.assertEqual([args["position"]["x"] for name, args in self.node.calls if name == "mine_block"], [-10])
+        self.assertEqual(self.node.blocks[0]["position"]["x"], 7)
+
     async def test_partial_quantity_resumes_original_total_without_recollecting_prior_items(self):
         self.node.blocks = self.node.blocks[:1]
         self.node.inventory = {}

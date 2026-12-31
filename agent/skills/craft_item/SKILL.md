@@ -7,6 +7,8 @@ description: 根据真实配方优先使用背包和登记仓库材料，复用�
 
 ## 用途与入口
 
+玩家说的木台阶是半砖，与木楼梯分开制作。自然语言请求中若只指定其中一种，且 `resolve_resource` 从方块属性认出候选是另一种，返回 `CRAFT_SHAPE_MISMATCH`。不改写目标，不取料。调用方应根据实际树种重新确认配方。
+
 第三个业务 Skill。说明文件标识为 `craft-item`，Python/HTTP 名称为 `craft_item`。通过 `POST /api/agent/skills/execute` 或测试脚本调用；与同名 Node 原子工具分属不同注册表。
 
 `metadata.py` 定义运行时元数据和严格参数；`skill.py` 实现确定性流程；`SOP.md` 记录执行顺序与失败处理；`__init__.py` 提供导出。SKILL.md/SOP.md 当前用于阅读，不自动加载到 LLM；不添加辅助资源或依赖。

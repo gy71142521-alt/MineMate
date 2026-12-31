@@ -4,7 +4,7 @@
 
 1. Skill Registry 严格校验参数，复用已有 TaskManager 串行执行槽、租约、心跳和回执。
 2. `/api/world` 读取真实坐标、维度和背包，未知背包不能视为空背包。
-3. `resolve_resource(kind=item)` 取得真实物品名；未知/歧义返回 RESOURCE_UNKNOWN/RESOURCE_AMBIGUOUS 并保留候选。
+3. `resolve_resource(kind=item)` 取得真实物品名，未知/歧义返回 RESOURCE_UNKNOWN/RESOURCE_AMBIGUOUS 并保留候选。若返回 `placementForm`，检查用户目标中单独指定的台阶或楼梯。形态相反时在查询配方前停止。不猜测缺失的方块属性，同时请求两种形态时分别按实际物品制作。
 4. 记录初始数量。count 表示新增量，不扣除已存在产物。
 
 ## 2. 检查材料与配方
@@ -24,7 +24,7 @@
 4. 需要靠近时调用 `find_interaction_positions(radius=3,max_results=6)`，最多尝试 3 个站位。候选站位限制在起点半径加 3 格内，不表示路径一定可达。
 5. `goto_position(wait_seconds=3,arrival_range=0)` 要求进入选定脚部方块，避免默认两格到达误差叠加到交互距离。pending 只通过原 taskId 的 `get_movement_task` 有界等待，最多 75 秒。不重复启动相同导航。
 6. 到达后重新确认同一台子的名称、实际距离和视线；确定性导航失败可以换站位/台子，未知结果、取消、断线立即结束。最后一次检查保存在 workbench_check，失败时终端打印原因、距离、方块名和坐标，避免只看到汇总错误码。
-7. 未指定坐标且没有可用台子时，检查背包中的工作台，再复用出库取现成工作台。`inspect_placement` 最多检查 8 个近处空位，首次可行时 `place_block` 一次，再 `inspect_block` 核验；不挖掘、不铺路、不重造台子。无现成台子则报告缺口等待。
+7. 未指定坐标且没有可用台子时，检查背包中的工作台，再复用出库取现成工作台。`inspect_placement` 最多检查 8 个近处空位，首次可行时 `place_block` 一次，再 `inspect_block` 核验。预检和放置均传 `keep_exit=true`，预检遇到 `LAST_EXIT` 时改查下一格。不挖掘、不铺路、不重造台子。无现成台子则报告缺口等待。
 
 ## 4. 合成前复查与一次提交
 

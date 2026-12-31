@@ -150,13 +150,20 @@ class Evidence:
     actions: set[str] = field(default_factory=set)
     historical_actions: set[str] = field(default_factory=set)
     verified_skills: set[str] = field(default_factory=set)
+    verified_crafts: set[str] = field(default_factory=set)
     last_failure: bool = False
     last_failure_tool: str | None = None
     idle: int = 0
     observed: bool = False
     loading: bool = False
     removal_only: bool = False
+    tree_ground_unverified: bool = False
     inferred: InventoryCheck | None = None
+
+    def partial_summary(self, rejected: str) -> str:
+        # 只解释分项核验，不把失败的 Skill 加入 actions 或撤销待检查记录。
+        built = self.goal.required_skill == "build_house" and "build_house" in self.verified_skills
+        return ("小屋已建好并检查过。" if built else "还没确认完成。") + rejected
 
     def restore_completed_actions(self, ledger: list[dict]) -> set[str]:
         """Restore historical work, never current Skill or inventory verification.
@@ -190,6 +197,28 @@ class Evidence:
                 or self.goal.kind == "auto" and bool(_ACTION.search(message)) and
                 not re.search(r"怎么|如何|教程|方法|配方|how (to|do)", message, re.I))
 
+    def collection_required(self, message: str) -> bool:
+        """区分单独要求的采集动作和建房缺料时才允许的补采。"""
+        text = re.sub(r"(?:不要|不用|无需|不许|禁止|不能|别)(?:再|去|自己|自行|自动|擅自)*(?:采集|收集|捡起|拾取)", "", message)
+        if self.goal.required_skill == "build_house":
+            text = re.sub(r"(?:缺(?:材料|料|木材|木头)|不够|不足|短缺)(?:的话|时)?[，,\s]*"
+                          r"(?:再|就|才|自己|自行|去|出去|帮我)*(?:采集|收集|捡起|拾取)", "", text)
+        return bool(re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", text, re.I))
+
+    def missing_building_harvest(self, message: str, plan: PlanDecision | None) -> bool:
+        # 只处理计划中排在建造之前、玩家明确要求的采集。不能从库存猜测原料来源，
+        # 也不能把建造以后的独立采集任务提前。续做仅使用同一任务已核验的动作。
+        if (self.goal.required_skill != "build_house" or not plan or not self.collection_required(message)
+                or {"chop_tree", "gather_resource", "collect_item", "mine_vein"} & (self.actions | self.historical_actions)):
+            return False
+        harvest = False
+        for step in plan.steps:
+            if step.skill == "build_house":
+                return harvest
+            if step.skill in {"chop_tree", "gather_resource", "mine_vein"}:
+                harvest = True
+        return False
+
     def observe(self, name: str, result: dict, mutates: bool) -> None:
         data = result.get("data") or {}
         error_code = (result.get("error") or {}).get("code")
@@ -211,13 +240,25 @@ class Evidence:
         self.idle += 1
         if name == "execute_skill":
             complete = complete and (data.get("verification") or {}).get("verified") is True
+            if data.get("skill") == "chop_tree" and error_code == "GOAL_NOT_VERIFIED":
+                checks = (data.get("verification") or {}).get("checks") or []
+                passed = {c.get("criterion"): c.get("passed") for c in checks if isinstance(c, dict)}
+                self.tree_ground_unverified = (passed.get("returned_to_ground") is False and all(
+                    passed.get(key) is True for key in ("trunk_cleared", "logs_collected", "scaffolds_recovered", "same_dimension")))
             if complete:
                 skill = data.get("skill")
+                if skill == "chop_tree":
+                    self.tree_ground_unverified = False
                 self.verified_skills.add(skill)
                 name = skill
                 self.loading |= skill == "smelt_item"
                 details = data.get("data") or {}
+                if skill == "craft_item" and isinstance(details.get("item_name"), str):
+                    self.verified_crafts.add(details["item_name"])
                 mutates = skill != "explore_and_find" or bool(details.get("approached"))
+                if (self.goal.required_skill == "build_house" and skill in {"gather_resource", "mine_vein"}
+                        and details.get("collected") == 0):
+                    mutates = False  # 背包原本已达标，没有实际采材。
                 if skill in {"craft_item", "gather_resource"} and self.goal.kind == "auto" and not self.goal.verify_inventory:
                     count = details.get("requested_increase" if skill == "craft_item" else "requested_total")
                     if details.get("item_name") and type(count) is int:
@@ -268,9 +309,10 @@ class Evidence:
             return "没有可用的现场信息。"
         if self.needs_action(message) and not actions and not self.goal.verify_inventory:
             return "没有已确认的操作结果。"
-        pickup_goal = re.sub(r"(?:不要|不用|无需|不许|禁止|不能|别)(?:再|去|自动|擅自)?(?:采集|收集|捡起|拾取)", "", message)
-        if self.needs_action(message) and re.search(r"采集|收集|捡起|拾取|\b(gather|collect)\b", pickup_goal, re.I):
+        if self.needs_action(message) and self.collection_required(message):
             if not actions.intersection({"collect_item", "gather_resource", "chop_tree", "mine_vein", "withdraw_items", "furnace_take_output"}) and not self.goal.verify_inventory:
+                if self.goal.required_skill == "build_house" and self.tree_ground_unverified:
+                    return "原木也捡到了，但砍树后没能核实树根处的站位和地面。"
                 return "没有确认材料入包。"
         if self.needs_action(message) and re.search(r"合成|制作|做[一0-9个把]|\b(craft|make)\b", message, re.I):
             if "craft_item" not in actions:

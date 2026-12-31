@@ -3,10 +3,10 @@ from pydantic import Field
 from ..models import SkillParameters
 
 NAME = "chop_tree"
-DESCRIPTION = "砍一棵单列直树干：选择/指定树根，清障准确进入，向上逐块砍；够不到时用已收原木连续跳搭3格再继续，最后沿自身垫柱向下回收至原土壤并拾取核验。树叶可有限清障；分叉/2×2树干本版拒绝。按数量收集木材仍用gather_resource。"
+DESCRIPTION = "砍一棵单列直树干。优先从根向上砍，高处可用入包原木连续跳搭3格并回收。身处高树冠时也可从完整树干顶端往下砍。核验原土壤、返回树根和真实入包。有限清叶，拒绝分叉及2×2树干。按数量收集木材仍用gather_resource。"
 PRECONDITIONS = ("bot_ready", "inventory_available", "single_column_tree", "runtime_log_source")
 SUCCESS_CRITERIA = ("trunk_cleared", "logs_collected", "scaffolds_recovered", "returned_to_ground", "same_dimension")
-REQUIRED_TOOLS = ("inspect_tree", "resolve_resource", "inspect_mining_sources", "excavate_region_batch",
+REQUIRED_TOOLS = ("inspect_tree", "inspect_scout_route", "resolve_resource", "inspect_mining_sources", "excavate_region_batch",
                   "find_interaction_positions", "goto_position", "get_movement_task",
                   "inspect_block", "mine_block", "terrain_step", "nearby_entities", "collect_item", "clear_path")
 
@@ -18,6 +18,7 @@ class RootPosition(SkillParameters):
 
 
 class ChopTreeParameters(SkillParameters):
+    explore: bool = Field(default=False, description="明确允许外出找树时开启，未发现合适树木可走最多16段，优先寻找林木或草地。固定树根不探索。")
     root_position: RootPosition | None = Field(default=None, description="可选的明确树根整数坐标；省略时自动选择附近单列直树干。")
     block_name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$", description="可选树干原木名，例如oak_log；省略时由Node运行时选择树种。")
     tool_name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$", description="可选背包中的斧等工具；省略时沿用Node自动选工具/可采集时空手。")

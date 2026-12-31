@@ -132,6 +132,7 @@ class ExploreTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("find_interaction_positions", names)
         self.assertIn("inspect_block", names)
         self.assertEqual(names.count("goto_position"), 1)
+        self.assertNotIn("dry_waypoint", next(a for n, a in self.node.calls if n == "goto_position"))
         self.assertIn("get_movement_task", names)
         self.assertEqual(result["data"]["selected"]["distance"], 2)
         self.assertTrue(result["data"]["approached"])
@@ -175,6 +176,9 @@ class ExploreTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result["data"]["waypoints"]), 1)
         self.assertEqual(len(result["data"]["scans"]), 2)
         self.assertEqual(self.node.moves, 1)
+        args = next(a for n, a in self.node.calls if n == "goto_position")
+        self.assertTrue(args["dry_waypoint"])
+        self.assertEqual(args["arrival_range"], 0)
 
     async def test_exploration_failure_is_bounded_and_does_not_retry_same_waypoint(self):
         self.node.blocks = []

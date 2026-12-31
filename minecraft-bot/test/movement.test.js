@@ -344,6 +344,39 @@ test('正常重算不停止；卡住和执行错误停止，避免无限重试',
   }
 });
 
+test('精确探路或最后两格且确实接近至少两格时允许原任务重算一次，停止和错误仍生效', async t => {
+  for (const [dryWaypoint, arrivalRange, progress, reason, retry] of [
+    [true, 0, 3, 'stuck', true], [true, 0, 1, 'stuck', false],
+    [true, 0, -4, 'stuck', false], [true, 0, 4, 'dig_error', false],
+    [false, 0, 4, 'stuck', false], [true, 1, 4, 'stuck', false],
+    [false, 0, 16, 'stuck', true], [false, 0, 17, 'stuck', true]
+  ]) {
+    const { bot, movement, calls } = setup(t);
+    const { taskId } = movement.goTo('Steve', 17, 64, 0, { arrivalRange, dryWaypoint });
+    const previous = bot.pathfinder.goal;
+    bot.entity.position.x += progress;
+    const before = calls.length;
+    bot.emit('path_reset', reason);
+    await flushEvents();
+    if (retry) {
+      assert.equal(movement.getTask(taskId).status, 'running');
+      assert.equal(bot.pathfinder.goal, previous);
+      assert.equal(calls.length, before);
+      bot.emit('path_reset', reason);
+      await flushEvents();
+    }
+    assert.equal(movement.getTask(taskId).status, 'failed');
+    assert.equal(bot.pathfinder.goal, null);
+    const next = movement.goTo('Steve', 20, 64, 0, { arrivalRange: 0, dryWaypoint: true });
+    bot.entity.position.x += 5;
+    bot.emit('path_reset', 'stuck');
+    movement.stop('Steve');
+    await flushEvents();
+    assert.equal(movement.getTask(next.taskId).status, 'cancelled');
+    assert.equal(bot.pathfinder.goal, null);
+  }
+});
+
 test('跟随目标不可见或离开游戏时停止', async (t) => {
   const { bot, movement, notifications } = setup(t);
   movement.follow('Steve');
@@ -552,6 +585,32 @@ test('实际 A*：默认附近到达可能够不到工作台，精确站位到�
     assert.equal(movement.goTo('Steve', 5, 64, 0, { arrivalRange }).ok, false);
     assert.equal(bot.pathfinder.goal, goal, '非法参数不替换已有有效任务');
   }
+});
+
+test('实际 A* 在发现精确目标后分帧，下一帧仍能识别已居中的负坐标终点', t => {
+  const { bot, movement } = setup(t, { realPlugin: true });
+  setTerrain(bot, p => p.y < 64 ? 'stone' : 'air');
+  const moves = bot.pathfinder.movements;
+  const neighbors = moves.getNeighbors.bind(moves);
+  let time = 0;
+  t.mock.method(performance, 'now', () => time);
+  t.mock.method(moves, 'getNeighbors', node => {
+    const next = neighbors(node);
+    if (node.x === -3 && node.z === 0) time = 30;
+    return next;
+  });
+  movement.goTo('Steve', -4, 64, 0, { arrivalRange: 0 });
+  const goal = bot.pathfinder.goal;
+  const search = bot.pathfinder.getPathFromTo(moves, bot.entity.position, goal,
+    { timeout: 1000, tickTimeout: 20 });
+  const first = search.next().value.result;
+  assert.equal(first.status, 'partial');
+  assert.equal(first.path.at(-1).x, -3.5);
+  const last = search.next().value.result;
+  assert.equal(last.status, 'success');
+  assert.equal(goal.isEnd(last.path.at(-1)), true);
+  assert.equal(goal.isEnd(new Vec3(-4.01, 64, 0.5)), false);
+  assert.equal(goal.isEnd(new Vec3(-3.5, 65, 0.5)), false);
 });
 
 test('导航工具传递可选到达半径，默认保持两格且拒绝非法参数', async (t) => {

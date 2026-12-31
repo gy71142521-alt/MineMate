@@ -204,6 +204,8 @@ class ProductionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([(a["item_name"], a["count"]) for a in self.calls(node, "transfer_item")],
                          [("iron_ingot", 5), ("crafting_table", 1)])
         self.assertEqual(len(self.calls(node, "place_block")), 1)
+        self.assertTrue(self.calls(node, "inspect_placement")[0]["keep_exit"])
+        self.assertTrue(self.calls(node, "place_block")[0]["keep_exit"])
         self.assertEqual(len(self.calls(node, "craft_item")), 1)
 
     async def test_inventory_table_precedes_stored_table(self):
@@ -329,6 +331,7 @@ class ProductionTests(unittest.IsolatedAsyncioTestCase):
         result = await self.finish(node, "smelt_item", {"item_name": "raw_iron", "count": 3})
         self.assertTrue(result["success"], result)
         self.assertEqual(len(self.calls(node, "place_block")), 1)
+        self.assertTrue(self.calls(node, "place_block")[0]["keep_exit"])
 
     async def test_smelting_missing_fuel_reports_coal_without_submitting_input(self):
         node = StockSmelt(self.catalog, self.rules)

@@ -7,8 +7,16 @@ const { DEFAULT_AGENT } = require('../src/agentclient');
 
 const base = { MC_PORT: '51234', BOT_USERNAME: 'MineMate' };
 
+test('心跳等待时间只接受 30 至 120 秒的整数毫秒', () => {
+  for (const value of ['0', '', '15000', '29999', '32000.5', '120001']) {
+    assert.throws(() => parseConfig({ ...base, MC_KEEPALIVE_TIMEOUT_MS: value }), /MC_KEEPALIVE_TIMEOUT_MS/);
+  }
+  assert.equal(parseConfig({ ...base, MC_KEEPALIVE_TIMEOUT_MS: '90000' }).keepAliveTimeout, 90000);
+});
+
 test('默认使用本机和 Microsoft，端口必须来自配置', () => {
   assert.deepEqual(parseConfig(base), {
+    keepAliveTimeout: 30000,
     host: '127.0.0.1', port: 51234, username: 'MineMate', auth: 'microsoft', ownerUsername: '',
     pathfinding: DEFAULT_PATHFINDING,
     perception: DEFAULT_PERCEPTION,

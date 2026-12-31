@@ -53,6 +53,30 @@ test('真实 A* 在隔墙台阶寻找可到达站位；封闭区域找不到安�
   assert.equal(f.digs.length + f.placements.length, 0);
 });
 
+test('真实 A* 无法钻进低枝时，走到相邻落脚点拾取同一件原木', async t => {
+  const f = fixture(t), { bot, inventory } = f;
+  f.set('oak_leaves', 4, 65, 0);
+  const position = new Vec3(4.125, 64, 0.72);
+  bot.entities[2] = { id: 2, isValid: true, position, getDroppedItem: () => ({ name: 'oak_log' }) };
+  const goals = [];
+  bot.on('goal_updated', goal => { if (goal) goals.push(goal.x); });
+  const result = await f.drive(f.run('collect_item', { item_name: 'oak_log', entity_id: 2 }), {
+    onTick: async () => {
+      if (bot.entities[2] && bot.entity.position.distanceTo(position) < 1.15) {
+        inventory.push({ name: 'oak_log', count: 1 });
+        delete bot.entities[2];
+      }
+      // 首次路径失败到 200ms 轮询之间按实际物理帧速率推进。
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+  });
+  assert.equal(result.data?.collected, 1, JSON.stringify(result));
+  assert.equal(result.data.entityId, 2);
+  assert.deepEqual(goals, [4, 3]);
+  assert.equal(f.digs.length + f.placements.length, 0);
+  assert.equal(bot.pathfinder.goal, null);
+});
+
 test('真实 A* 深坑里的物品不可达，反馈实体位置且不修路，不残留监听', async t => {
   const f = fixture(t), { bot } = f;
   for (let y = 61; y <= 63; y++) f.set('air', 4, y, 0);

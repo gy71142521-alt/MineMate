@@ -38,7 +38,8 @@ def begin_operation(operation_id: str, kind: str, name: str, arguments: dict,
     return entry
 
 
-def settle_operation(entry: dict, status: str, result: dict, *, execution_id: str | None = None) -> dict:
+def settle_operation(entry: dict, status: str, result: dict, *, execution_id: str | None = None,
+                     building_supplies: bool = False) -> dict:
     if status not in {"submitted", "completed", "failed", "rejected", "unknown"}:
         raise ValueError("invalid ledger status")
     updated = copy.deepcopy(entry)
@@ -112,7 +113,11 @@ def settle_operation(entry: dict, status: str, result: dict, *, execution_id: st
     if (entry.get("kind") == "skill" and entry.get("name") in work_recovery.WORK_SKILLS
             and status in {"failed", "completed"} and not entry.get("work_root_id")):
         contract = work_recovery.capture(result, entry.get("arguments"))
-        if contract is not None:
+        empty = (status == "failed" and contract is not None and work_recovery.empty_material_search(result, contract))
+        if empty:
+            updated["evidence"]["empty_material_search"] = True
+        if contract is not None and not (empty and building_supplies and not contract["arguments"].get("block_name")
+                                         and not contract["arguments"].get("explore")):
             updated["work_progress"] = contract
         if ((contract is not None and contract["state"] == "inspect") or
                 contract is None and work_recovery.spatial_partial_without_proof(result)):

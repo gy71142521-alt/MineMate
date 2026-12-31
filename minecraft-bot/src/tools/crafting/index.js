@@ -4,6 +4,27 @@ const { interact } = require('../interaction');
 
 const { SMELTING, FUEL } = require('./data');
 
+// 2×2 合成后偶尔仍在光标上拿着原料或产物。只在配方、
+// 产物和剩余数量全部吻合时放入一个空背包槽，绝不点击窗口外或重做。
+async function settleRemainder(ctx, recipe, before) {
+  const { bot } = ctx, win = bot.inventory, held = win.selectedItem;
+  if (!held || !recipe.delta?.some(item => item.id === held.type) || bot.currentWindow) return false;
+  const matchesRecipe = () => recipe.delta.every(({ id, count: delta }) => {
+    const inBag = win.items().reduce((n, item) => item.type === id ? n + item.count : n, 0);
+    const cursor = win.selectedItem?.type === id ? win.selectedItem.count : 0;
+    return inBag + cursor === (before.get(id) ?? 0) + delta;
+  });
+  if (!matchesRecipe()) return false;
+  const amount = held.count;
+  const slot = win.firstEmptySlotRange?.(win.inventoryStart, win.inventoryEnd);
+  if (!Number.isInteger(slot) || slot < win.inventoryStart || slot >= win.inventoryEnd || win.slots[slot]) return false;
+  await ctx.step(() => bot.clickWindow(slot, 0, 0));
+  await ctx.pause(100);
+  await ctx.step(() => bot._syncWindow(win));
+  return !win.selectedItem && win.slots[slot]?.type === held.type &&
+    win.slots[slot].count === amount && matchesRecipe();
+}
+
 function registerCrafting(registry) {
   require('./furnace')(registry);
   registry.register({ name: 'craft_item', description: '检查当前版本配方与材料并合成目标物品；position 仅表示已有工作台，不需要工作台的配方省略它；本工具不放置产物。',
@@ -19,12 +40,19 @@ function registerCrafting(registry) {
       const table = a.position ? require('../common').blockAt(ctx, a.position) : null;
       ensure(!table || table.name === 'crafting_table', 'WRONG_TABLE', 'position 必须是已有工作台；不需要工作台的配方请省略 position。');
       ensure(bot.recipesAll(type, null, table).length > 0, 'NO_RECIPE', '没有当前条件下可用的合成配方。');
+      ensure(!bot.currentWindow, 'WINDOW_BUSY', '已有窗口打开。');
+      // 关闭工作台后 Mineflayer 仍可能持有上一个窗口的 stateId。
+      // 用服务端背包同步建立新基线，避免第一次点击收到旧窗口的延迟纠正。
+      if (!table && bot.supportFeature?.('stateIdUsed') && typeof bot._syncWindow === 'function') {
+        await ctx.step(() => bot._syncWindow(bot.inventory));
+        ensure(!bot.inventory.slots.slice(1, 5).some(Boolean), 'WINDOW_BUSY', '背包合成区有其它物品。');
+      }
       const recipe = bot.recipesFor(type, null, a.count, table)[0];
       ensure(recipe, 'MATERIALS_MISSING', '材料不足，无法完成指定数量的合成。');
       const operations = Math.ceil(a.count / recipe.result.count), expected = operations * recipe.result.count;
       ensure(expected <= 64, 'OUT_OF_RANGE', '单次合成产物超过 64 个。');
       const before = count(bot, a.item_name);
-      ensure(!bot.currentWindow, 'WINDOW_BUSY', '已有窗口打开。');
+      ensure(!bot.inventory.selectedItem, 'CURSOR_BUSY', '光标上还有物品，未开始合成。');
       // craft 自行管理工作台窗口；异常/取消也清理迟到的窗口。
       const onWindow = (window) => { if (ctx.signal.aborted) bot.closeWindow(window); };
       bot.on('windowOpen', onWindow);
@@ -34,6 +62,7 @@ function registerCrafting(registry) {
       // start the next batch against that stale view or resend a partial batch.
       try {
         for (let i = 0; i < operations; i++) {
+          const input = new Map(bot.inventory.items().map(t => [t.type, count(bot, t.name)]));
           await ctx.step(() => bot.craft(recipe, 1, table));
           // 背包2×2合成需主动读取服务端窗口；工作台合成由Mineflayer自行同步。
           // 同步完成后仍有界等待库存稳定，不重发本批合成。
@@ -44,6 +73,9 @@ function registerCrafting(registry) {
           let stable = 0;
           for (let poll = 0; poll < 30; poll++) {
             await ctx.pause(50);
+            // 给正常的延迟回包留时间。只有确认还在光标上才做一次归位。
+            if (poll === 4 && !table && bot.inventory.selectedItem && recipe.delta && typeof bot._syncWindow === 'function' &&
+                !await settleRemainder(ctx, recipe, input)) break;
             const reached = count(bot, a.item_name) - before === (i + 1) * recipe.result.count
               && !bot.inventory.selectedItem;
             stable = reached ? stable + 1 : 0;
@@ -56,7 +88,7 @@ function registerCrafting(registry) {
       finally { bot.removeListener('windowOpen', onWindow); if (bot.currentWindow) await bot.closeWindow(bot.currentWindow); }
       const delta = count(bot, a.item_name) - before;
       const confirmed = confirmedOperations === operations && delta === expected && !bot.inventory.selectedItem;
-      ctx.logger?.log(`[Craft] item=${a.item_name} before=${before} after=${before + delta} expected=${expected} actual=${delta} batches=${confirmedOperations}/${operations} confirmed=${confirmed}`);
+      ctx.logger?.log(`[Craft] item=${a.item_name} before=${before} after=${before + delta} expected=${expected} actual=${delta} batches=${confirmedOperations}/${operations} confirmed=${confirmed} cursor=${bot.inventory.selectedItem?.name ?? '-'}`);
       return state(confirmed ? 'completed' : 'uncertain', { item: a.item_name, requested: a.count, expected,
         actualIncrease: delta, beforeCount: before, afterCount: before + delta, confirmedOperations, operations,
         confirmation: confirmed ? 'inventory_observed' : 'inventory_not_confirmed' });

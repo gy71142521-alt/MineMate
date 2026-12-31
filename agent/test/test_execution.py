@@ -86,6 +86,8 @@ class MockNode:
             elif name == "get_movement_task":
                 self.nav_polls += 1
                 data = {"status": "pending" if self.pending_forever or self.nav_polls < 2 else "completed", "movement": {"taskId": 7, "status": "running" if self.pending_forever else "arrived"}}
+                if getattr(self, "failed_movement", None) is not None:
+                    data = {"status": "failed", "movement": self.failed_movement}
             elif name == "craft_item":
                 if not self.lying:
                     self.inventory[args["item_name"]] = self.inventory.get(args["item_name"], 0) + args["count"]
@@ -138,6 +140,21 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         submitted = await self.manager.submit(request)
         await asyncio.wait_for(asyncio.shield(self.manager._work[submitted["task_id"]]), 2)
         return self.manager.view(submitted["task_id"])
+
+    async def test_pending_navigation_failure_must_match_original_task(self):
+        for seq, (movement, expected) in enumerate([
+            ({"taskId": 7, "status": "failed"}, "NAVIGATION_FAILED"),
+            ({"taskId": 7, "status": "cancelled"}, "NAVIGATION_CANCELLED"),
+            ({"taskId": 8, "status": "failed"}, "UNCONFIRMED_RESULT"),
+            ({}, "UNCONFIRMED_RESULT"),
+        ]):
+            with self.subTest(movement=movement):
+                self.node.failed_movement = movement
+                self.node.calls.clear()
+                result = await self.finish(self.request([{"step_id": "walk", "tool": "goto_position",
+                    "arguments": {"x": 1, "y": 64, "z": 3}}], request_id=f"walk{seq}"))
+                self.assertEqual(result["error"]["code"], expected)
+                self.assertEqual([name for name, _ in self.node.calls], ["goto_position", "get_movement_task"])
 
     async def test_serial_navigation_and_recipe_result_reference(self):
         steps = [{"step_id": "where", "tool": "query_status"},

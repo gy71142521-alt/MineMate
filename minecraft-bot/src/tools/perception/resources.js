@@ -51,6 +51,17 @@ function scoreEntry(entry, query) {
   return 0;
 }
 
+// 只为已解析的候选补充放置形态。不靠物品名称后缀推断模组方块。
+function placementForm(registry, entry) {
+  if (entry.kind !== 'item') return;
+  const states = registry?.blocksByName?.[entry.name]?.states;
+  if (!Array.isArray(states)) return;
+  const has = (name, ...values) => states.some(s => s.name === name &&
+    Array.isArray(s.values) && values.every(v => s.values.includes(v)));
+  if (has('type', 'top', 'bottom', 'double')) return '台阶';
+  if (has('half', 'top', 'bottom') && has('shape', 'straight', 'inner_left', 'outer_right')) return '楼梯';
+}
+
 function resolveResource(bot, args) {
   const query = typeof args?.query === 'string' ? args.query.trim() : '';
   const kind = args?.kind ?? 'any';
@@ -60,7 +71,10 @@ function resolveResource(bot, args) {
     .map((entry) => ({ entry, confidence: scoreEntry(entry, query) }))
     .filter((item) => item.confidence > 0)
     .sort((a, b) => b.confidence - a.confidence || a.entry.name.localeCompare(b.entry.name));
-  const candidates = scored.slice(0, 16).map(({ entry, confidence }) => ({ ...entry, confidence }));
+  const candidates = scored.slice(0, 16).map(({ entry, confidence }) => {
+    const form = placementForm(bot.registry, entry);
+    return { ...entry, confidence, ...(form && { placementForm: form }) };
+  });
   const top = scored[0]?.confidence ?? 0;
   return {
     status: 'completed',

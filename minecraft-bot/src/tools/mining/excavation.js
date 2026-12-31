@@ -3,6 +3,8 @@ const { ensure, vector, plainPosition, distance, state, ToolError } = require('.
 const { jumpPlace, full, AIR } = require('../building/pillar');
 const { createSliceOrder, SIDES, clamp } = require('./excavation-order');
 const { sees } = require('./vein');
+const { checkStep, desert, naturalLeaf } = require('./prospect');
+const { soft, thinSnow } = require('../movement/routes');
 
 const boundsSchema = object({ min: position, max: position });
 const OFFSETS = { north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
@@ -79,9 +81,10 @@ function inspectRegion(ctx, a) {
     discovery: 'loaded_bounding_shell', note: '读取已加载方块，包括埋藏目标；不等于视觉识别。' });
 }
 
-function allowed(ctx, p) {
+function allowed(ctx, p, prospect = false) {
   const block = read(ctx, p);
-  ensure(AIR.has(block.name) || ALLOWED.test(block.name), 'PROTECTED_BLOCK', '区域推进只挖普通岩土、原木树叶和矿石，不挖功能方块或未知材质。');
+  ensure(AIR.has(block.name) || ALLOWED.test(block.name) || (prospect && (desert.test(block.name) || thinSnow(block))),
+    'PROTECTED_BLOCK', '区域推进只挖普通岩土、原木树叶和矿石，不挖功能方块或未知材质。');
   return block;
 }
 function support(ctx, p) {
@@ -99,14 +102,16 @@ async function move(ctx, p, kind = 'walk') {
     ensure(false, 'TERRAIN_MOVE_FAILED', detail);
   }
 }
-async function clear(ctx, p, digBlock, descent, dug, toolName, beforeDig, afterDig) {
-  const b = allowed(ctx, p);
+async function clear(ctx, p, digBlock, descent, dug, toolName, beforeDig, afterDig, prospect = false) {
+  const b = allowed(ctx, p, prospect);
   if (AIR.has(b.name)) return;
   beforeDig?.(p, b);
   ctx.logger?.log(`[Excavation] 挖掘 ${b.name} @ ${p.x} ${p.y} ${p.z}`);
+  const snow = prospect && thinSnow(b);
   const r = await digBlock(ctx, { position: plainPosition(p), block_name: b.name, ...(toolName ? { tool_name: toolName } : {}) },
-    { terrainDescent: descent, digFace: 'raycast',
-      visible: () => sees(ctx.bot, q => ctx.bot.blockAt(q), ctx.bot.entity.position, p) });
+    { terrainDescent: descent, digFace: snow ? null : 'raycast', clearSnow: snow,
+      visible: block => (!prospect || !block.name.endsWith('_leaves') || naturalLeaf(block)) &&
+        sees(ctx.bot, q => ctx.bot.blockAt(q), ctx.bot.entity.position, p) });
   ensure(r.status === 'completed' && r.blockRemoved === true, 'DIG_UNCONFIRMED', '方块移除未确认，请查询实际状态。');
   dug.push({ name: b.name, position: plainPosition(p) });
   afterDig?.(p);
@@ -128,17 +133,44 @@ async function terrainStep(ctx, a, deps) {
 
 async function performTerrainStep(ctx, a, deps) {
   const { digBlock } = deps;
+  if (a.prospect_from) {
+    for (let i = 0; i < 12 && !ctx.bot.entity.onGround; i++) await ctx.pause(50);
+  }
   const start = ctx.bot.entity.position.floored();
+  if (a.prospect_from) {
+    ensure(start.equals(vector(a.prospect_from)) && OFFSETS[a.direction] && ['descend', 'flat', 'ascend'].includes(a.mode)
+      && a.target_block && Number.isInteger(a.max_target_blocks) && Number.isInteger(a.max_clear_blocks),
+    'PROSPECT_CHANGED', '探采需要从指定格按阶梯路线走，且必须有方块预算。');
+  }
   ctx.logger?.log(`[Excavation] 单步 direction=${a.direction} mode=${a.mode ?? 'auto'} start=${start.x},${start.y},${start.z}`);
   const dug = deps.record?.dug ?? [], placed = deps.record?.placed ?? [];
   ensure(ctx.bot.entity.onGround === true, 'NOT_GROUNDED', '逐格推进需要先站稳。');
   if (a.direction === 'up') {
     for (const dy of [2, 3]) allowed(ctx, start.offset(0, dy, 0));
+    // 挖掉井顶后，上面一格可能正是工作台、箱子或落沙。提前拒绝，
+    // 不等下一格才发现挖空了它的支撑。井顶原本是空气时不影响跳搭。
+    if (!AIR.has(read(ctx, start.offset(0, 3, 0)).name)) allowed(ctx, start.offset(0, 4, 0));
     await move(ctx, start); // 起跳前以实际物理帧确认居中及站稳。
     // 1.8格高的玩家完整起跳略高于3格，延迟放置前不能先碰头。
     for (const dy of [2, 3]) await clear(ctx, start.offset(0, dy, 0), digBlock, false, dug, a.tool_name, deps.beforeDig, deps.afterDig);
     deps.beforePlace?.();
-    const r = await jumpPlace(ctx, { block_name: a.scaffold_block ?? 'cobblestone', place_delay_ms: a.place_delay_ms });
+    const args = { block_name: a.scaffold_block ?? 'cobblestone', place_delay_ms: a.place_delay_ms };
+    let r;
+    try {
+      r = await jumpPlace(ctx, args);
+    } catch (error) {
+      // jumpPlace 只在未发送放置时抛出此错误。砍高树偶遇物理帧停顿，
+      // 落回原格后允许重跳一次，不重放上面的清障，也不重试 uncertain。
+      if (!(error instanceof ToolError) || error.code !== 'JUMP_WINDOW_MISSED' ||
+          !args.block_name.endsWith('_log') || (args.place_delay_ms ?? 300) !== 300) throw error;
+      ctx.check();
+      for (let i = 0; i < 8 && !ctx.bot.entity.onGround; i++) await ctx.pause(50);
+      ctx.check();
+      if (!ctx.bot.entity.onGround || !ctx.bot.entity.position.floored().equals(start) ||
+          !AIR.has(read(ctx, start).name)) throw error;
+      ctx.logger?.log('[Movement] 跳搭未发送放置，已落回原格，重新检查支撑和材料后再跳一次。');
+      r = await jumpPlace(ctx, args);
+    }
     placed.push(...(r.placedBlocks ?? []));
     return { ...r, start: plainPosition(start), dugBlocks: dug, placedBlocks: placed };
   }
@@ -167,11 +199,32 @@ async function performTerrainStep(ctx, a, deps) {
       : mode === 'descend' ? [front.offset(0, 1, 0), front, target] : [target.offset(0, 1, 0), target];
   }
   support(ctx, target.offset(0, -1, 0));
-  for (const p of cells) allowed(ctx, p); // 修改前先检查本步全部方块。
+  // 探采入口允许踩在单层积雪上。返回同一格时保留积雪，厚雪和细雪不适用。
+  if (a.prospect_from && thinSnow(read(ctx, target))) cells = cells.filter(p => !p.equals(target));
+  if (a.prospect_from && mode === 'ascend') {
+    ensure(a.max_target_blocks === 0 && a.max_clear_blocks === 0 && cells.every(p =>
+      soft.test(read(ctx, p).name)),
+    'PROSPECT_CHANGED', '上行路线被挡，不能在回程挖掘。');
+  } else if (a.prospect_from) {
+    const actual = checkStep(ctx.bot, target, mode, a.target_block);
+    ensure(!a.tool_name || !actual?.some(b => b.name === 'snow'), 'PROSPECT_CHANGED', '指定工具时不额外空手清雪。');
+    ensure(actual && actual.filter(b => b.name === a.target_block).length === a.max_target_blocks &&
+      actual.filter(b => b.name !== a.target_block).length === a.max_clear_blocks, 'PROSPECT_CHANGED', '阶梯、支撑或挖掘用量发生变化。');
+  }
+  // 草与蕨没有碰撞体，穿过时保留植物。不得将其当作挖掘目标、空气或支撑。
+  if (a.direction !== 'down') cells = cells.filter(p => !/^(short_grass|tall_grass|fern|large_fern)$/.test(read(ctx, p).name));
+  // 居中或挖上一格时方块可能被替换；不允许用旧的清障预算开挖新目标。
+  const expected = cells.map(p => allowed(ctx, p, !!a.prospect_from).name);
   await move(ctx, start); // 每步从方块中心开始。
-  for (const p of cells) {
+  for (const [i, p] of cells.entries()) {
     support(ctx, target.offset(0, -1, 0));
-    await clear(ctx, p, digBlock, mode === 'drop' || mode === 'descend', dug, a.tool_name, deps.beforeDig, deps.afterDig);
+    if (a.prospect_from) {
+      ensure(read(ctx, p).name === expected[i], 'PROSPECT_CHANGED', '探采途中方块变化，停止开挖。');
+      ensure(!/^(red_)?sand$/.test(read(ctx, p.offset(0, 1, 0)).name),
+        'PROSPECT_CHANGED', '上方出现落沙风险，停止开挖。');
+    }
+    await clear(ctx, p, digBlock, mode === 'drop' || mode === 'descend', dug, a.tool_name,
+      deps.beforeDig, deps.afterDig, !!a.prospect_from);
   }
   await move(ctx, target, mode === 'ascend' ? 'ascend' : mode === 'drop' ? 'drop' : 'walk');
   return state('completed', { start: plainPosition(start), position: plainPosition(ctx.bot.entity.position),
@@ -374,6 +427,7 @@ module.exports = function registerExcavation(registry, deps) {
     parameters: object({ direction: describe({ type: 'string', enum: [...Object.keys(OFFSETS), 'up', 'down'] }, '单步方向，up跳搭，down挖脚下下降。'),
       mode: describe({ type: 'string', enum: ['auto', 'flat', 'ascend', 'descend'] }, '默认auto：前方头/脚两格都是空气时先向前走，一格深槽可自然下落；其它情况参考target_y升降。flat明确保持高度。'),
       target_y: describe(number(-2048, 2047, true), 'auto模式参考的最终脚部高度。'),
+      prospect_from: describe(position, '可选，矿物探采的原脚部格。平走或斜下复核天然岩土和两项挖掘预算，回程斜上只允许零预算。'),
       scaffold_block: describe(text, '跳搭使用的垫块，默认cobblestone。'), tool_name: describe(text, '可选的背包挖掘工具名称。'),
       ...budgetSchema,
       place_delay_ms: describe(number(300, 500, true), '跳搭延迟300～500毫秒，默认300。') }, ['direction']),

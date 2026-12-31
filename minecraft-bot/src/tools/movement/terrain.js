@@ -72,7 +72,9 @@ function createTerrainMotion(bot) {
       const dx = job.target.x - p.x, dz = job.target.z - p.z;
       const horizontal = Math.hypot(dx, dz);
       const speed = Math.hypot(bot.entity.velocity?.x ?? 0, bot.entity.velocity?.z ?? 0);
-      if (horizontal <= POSITION_TOLERANCE && Math.abs(p.y - job.target.y) < 0.15 && bot.entity.onGround === true && speed <= 0.04) {
+      // 留出松开按键后的滑行余量，避免在容差边缘过早结算，下一帧又漂出去。
+      if (horizontal + 3 * speed <= POSITION_TOLERANCE && Math.abs(p.y - job.target.y) < 0.15 &&
+          bot.entity.onGround === true && speed <= 0.04) {
         finish(true, 'arrived', '逐格站位已确认。'); return;
       }
       if (!job.issued) {
@@ -92,8 +94,15 @@ function createTerrainMotion(bot) {
         return;
       }
       if (job.turning) return;
+      // 上一格顶低，先走到台阶的立面再跳。贴边时棱面坐标的浮点误差会让
+      // 本地物理提前穿进台阶，触发服务端位置纠正。脚越过台阶后再向前。
+      const ascend = job.kind === 'ascend';
+      const jump = ascend && !job.jumped && bot.entity.onGround === true &&
+        Math.max(Math.abs(dx), Math.abs(dz)) <= 0.5 + (bot.entity.width ?? 0.6) / 2 + 1e-6 &&
+        horizontal > POSITION_TOLERANCE;
+      const rising = ascend && (jump || job.jumped) && p.y < job.target.y;
       // 进入0.2格容差后松开前进，靠自然阻力收敛；不用潜行减速。
-      bot.setControlState('forward', horizontal > POSITION_TOLERANCE);
+      bot.setControlState('forward', !rising && horizontal > POSITION_TOLERANCE);
       const yaw = Math.atan2(-dx, -dz);
       if (horizontal > POSITION_TOLERANCE && !job.turning) {
         job.turning = true;
@@ -101,9 +110,8 @@ function createTerrainMotion(bot) {
           if (active === job) finish(false, 'failed', '转向失败。');
         });
       }
-      if (job.kind === 'ascend' && !job.jumped && bot.entity.onGround === true && horizontal > POSITION_TOLERANCE) {
-        bot.setControlState('jump', true); job.jumped = true;
-      } else bot.setControlState('jump', false);
+      bot.setControlState('jump', jump);
+      if (jump) job.jumped = true;
     } catch { finish(false, 'failed', '逐格物理控制失败。'); }
   }
   return {

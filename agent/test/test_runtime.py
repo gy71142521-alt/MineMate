@@ -34,6 +34,28 @@ def finish_call(summary="搞定了。", identity="finish1", status="completed"):
 
 
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
+    def test_prospect_return_note_requires_actual_entrance_and_plan_completion(self):
+        from app.orchestration.runtime import prospect_return_note
+        entrance = {"x": 2, "y": 100, "z": 7}
+        actual = {"returned": True, "feet": entrance}
+        check = {"criterion": "mining_scope_verified", "passed": True, "observed": actual}
+        data = {"strategy": "prospect", "returned": True, "last_entrance": entrance}
+        result = {"success": True, "data": {"skill": "mine_vein", "status": "completed", "data": data,
+                  "verification": {"verified": True, "checks": [check]}}}
+        plan = PlanDecision(mode="plan", goal="采矿", steps=[
+            PlanStep(title="采煤", success_criteria="煤够了", status="done"),
+            PlanStep(title="采铁", success_criteria="铁够了")])
+        self.assertIn("继续其余目标", prospect_return_note(result, plan))
+        plan.steps[1].status = "done"
+        self.assertIn("原计划步骤均已完成", prospect_return_note(result, plan))
+        for obj, key, bad in ((data, "strategy", "region"), (data, "returned", False),
+                              (check, "passed", False), (actual, "feet", {**entrance, "y": 101}),
+                              (result, "success", False), (result["data"], "status", "uncertain")):
+            previous = obj[key]
+            obj[key] = bad
+            self.assertIsNone(prospect_return_note(result, plan))
+            obj[key] = previous
+
     def test_house_verification_consumes_intermediate_planks_and_batch_errors_are_not_success(self):
         from app.orchestration.checks import Evidence
         evidence = Evidence()
@@ -181,6 +203,28 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未确认抛出", AgentRuntime._outcome_note("drop_item", {"success": False, "data": None}))
         self.assertIsNone(AgentRuntime._outcome_note("sort_container", {"success": True, "data": {"status": "completed", "verified": True}}))
 
+    async def test_inventory_goal_does_not_imply_delivery_of_crafted_tools(self):
+        from app.orchestration.models import Goal
+        runtime, _, client = self.runtime()
+        args = {"item_name": "stone_axe", "count": 1}
+        for message, item, extra, allowed in (
+            ("帮我做一把石斧", "stone_axe", {"recipient": "Steve"}, False),
+            ("帮我做一把石斧，缺材料就自己去采", "stone_axe", {}, False),
+            ("帮我做一把石斧", "stone_axe", {"if_full_for": "coal"}, True),
+            ("帮我做一把石斧递给我", "stone_axe", {"recipient": "Steve"}, True),
+            ("做一把石斧，把石斧丢掉", "stone_axe", {}, True),
+            ("帮我做一把石斧", "oak_planks", {}, True),
+        ):
+            state = RuntimeState(mutating_tools={"drop_item"})
+            state.evidence.goal = Goal(kind="inventory", required_skill="craft_item",
+                                       verify_inventory=[{"item": item, "count": 1, "mode": "increase"}])
+            client.execute.reset_mock()
+            result = await runtime._execute_one(MessageRequest(player="Steve", message=message), state,
+                "drop_item", {**args, **extra}, "drop", 1)
+            self.assertEqual(client.execute.await_count, int(allowed))
+            if not allowed:
+                self.assertEqual(result["error"]["code"], "KEEP_CRAFTED_ITEM")
+
     async def test_explicit_drop_uses_real_tool_even_for_last_diamond(self):
         runtime, llm, client = self.runtime()
         schema = {"type": "object", "properties": {
@@ -292,6 +336,129 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                                     "inspect_mining_route", "mine_route_block", "mine_vein_block")}
         client.catalog.return_value = (definitions, 1)
         return runtime, llm, client, skills
+
+    async def test_arrival_once_in_new_area_only_resets_stalled_observations(self):
+        from app.orchestration.models import Goal
+
+        runtime, _, client = self.runtime()
+        goal = Goal(kind="inventory", verify_inventory=[{"item": "coal", "count": 2, "mode": "at_least"}])
+
+        def world(x, dimension="overworld"):
+            return {"availability": {"player": "available"}, "player": {
+                "dimension": dimension, "position": {"x": x, "y": 80, "z": -5}}}
+
+        for status, final, expected in [
+            ("arrived", world(22), True), ("arrived", world(0), False), ("running", world(22), False),
+            ("arrived", world(22, "nether"), False), ("arrived", {}, False),
+            ("failed", world(22), False), ("arrived", world(float("nan")), False),
+        ]:
+            client.request.reset_mock()
+            client.request.return_value = final
+            state = RuntimeState(tool_calls=10, llm_steps=6)
+            state.evidence.goal = goal
+            state.evidence.initial = world(-4)
+            state.evidence.idle = 10
+            result = {"success": True, "data": {"status": "completed", "movement": {"status": status}}}
+            self.assertEqual(await runtime._new_search_area(state, result), expected)
+            self.assertEqual(state.evidence.idle, 0 if expected else 10)
+            self.assertEqual((state.tool_calls, state.llm_steps), (10, 6))
+            self.assertIsNotNone(state.evidence.check("采集煤", final))
+            state.evidence.idle = 10
+            self.assertFalse(await runtime._new_search_area(state, result))
+            self.assertEqual(client.request.await_count, int(status == "arrived"))
+
+    async def test_house_requires_planned_harvest_before_placing_even_with_stock(self):
+        from app.orchestration.models import Goal
+
+        runtime, _, _, skills = self.skill_runtime()
+        state = RuntimeState(goal_text="先自己采集木材，做成木板后盖小屋")
+        state.evidence.goal = Goal(kind="action", required_skill="build_house")
+        state.plan = PlanDecision(mode="plan", goal=state.goal_text, outcome=state.evidence.goal, steps=[
+            PlanStep(title="采材", success_criteria="原木入包", skill="chop_tree"),
+            PlanStep(title="做木板", success_criteria="木板够用", skill="craft_item"),
+            PlanStep(title="盖小屋", success_criteria="核验小屋", skill="build_house")])
+        state.evidence.actions.add("craft_item")
+        state.evidence.observe("execute_skill", {"success": True, "data": {"skill": "gather_resource",
+            "verification": {"verified": True}, "status": "completed", "data": {"collected": 0}}}, True)
+        args = {"skill": "build_house", "arguments": {"size": 3, "block_name": "spruce_planks"}}
+        messages = []
+        for n in range(2):
+            call = ToolCall.model_validate(tool_call("execute_skill", args, identity=f"house-{n}"))
+            await runtime._execute_skill(MessageRequest(player="Steve", message=state.goal_text),
+                                         state, messages, None, call, args)
+            if n == 0:
+                skills.submit.assert_not_awaited()
+                self.assertIn("HARVEST_REQUIRED", str(messages))
+                self.assertEqual(state.operation_ledger[-1]["status"], "rejected")
+                state.evidence.observe("execute_skill", {"success": True, "data": {"skill": "chop_tree",
+                    "status": "completed", "verification": {"verified": True}}}, True)
+        skills.submit.assert_awaited_once()
+        self.assertEqual(state.tool_calls, 2)
+        self.assertIsNone(state.evidence.check(state.goal_text, {}))
+
+    def test_house_reuses_stock_when_harvesting_is_conditional_or_excluded(self):
+        from app.orchestration.checks import Evidence
+        from app.orchestration.models import Goal
+
+        evidence = Evidence(goal=Goal(kind="action", required_skill="build_house"),
+                            actions={"build_house"}, verified_skills={"build_house"})
+        build = PlanStep(title="建房", success_criteria="小屋建成", skill="build_house")
+        collect = PlanStep(title="采材", success_criteria="木材入包", skill="chop_tree")
+        plan = PlanDecision(mode="plan", goal="建房", steps=[collect, build])
+        for text in ("用现有木材盖房，不够再去采集", "缺料就自己采集木头建房", "盖房不用自己再去采集"):
+            self.assertFalse(evidence.missing_building_harvest(text, plan))
+            self.assertIsNone(evidence.check(text, {}))
+        self.assertTrue(evidence.missing_building_harvest("自己采集木材盖房", plan))
+        self.assertIsNotNone(evidence.check("自己采集木材盖房", {}))
+        evidence.historical_actions.add("chop_tree")
+        self.assertFalse(evidence.missing_building_harvest("自己采集木材盖房", plan))
+        evidence.historical_actions.clear()
+        after = PlanDecision(mode="plan", goal="建房再采集", steps=[
+            PlanStep(title="建房", success_criteria="小屋建成", skill="build_house"),
+            PlanStep(title="采材", success_criteria="木材入包", skill="chop_tree")])
+        self.assertFalse(evidence.missing_building_harvest("先盖房再采集木材", after))
+
+    async def test_verified_final_crafts_skip_duplicates_after_real_quantity_recheck(self):
+        from app.orchestration.models import Goal
+
+        def world(n):
+            return {"player": {"dimension": "overworld"}, "availability": {"inventory": "available"},
+                    "inventory": [{"name": "stone_axe", "count": n}]}
+
+        runtime, _, client, skills = self.skill_runtime()
+        state = RuntimeState(goal_text="做两把石斧")
+        state.evidence.initial = world(1)
+        state.evidence.goal = Goal(kind="inventory", required_skill="craft_item",
+                                   verify_inventory=[{"item": "stone_axe", "count": 2, "mode": "increase"}])
+        state.plan = PlanDecision(mode="plan", goal=state.goal_text, outcome=state.evidence.goal, steps=[
+            PlanStep(title="准备木棍", success_criteria="木棍够用", skill="craft_item"),
+            PlanStep(title="做两把石斧", success_criteria="新增两把", skill="craft_item")])
+        args = {"skill": "craft_item", "arguments": {"item_name": "stone_axe", "count": 1}}
+        messages = []
+        skills.submit.side_effect = [
+            {"execution_id": f"craft-{n}", "skill": "craft_item", "status": "completed", "success": True,
+             "data": {"item_name": "stone_axe"}, "error": None, "calls": 1, "steps": [],
+             "verification": {"verified": True, "before": world(n), "after": world(n + 1)}}
+            for n in [1, 2]]
+        for index in range(3):
+            client.request.return_value = world(index + 1)
+            call = ToolCall.model_validate(tool_call("execute_skill", args, identity=f"call-{index}"))
+            await runtime._execute_skill(MessageRequest(player="Steve", message=state.goal_text),
+                                         state, messages, None, call, args)
+            self.assertEqual(skills.submit.await_count, min(index + 1, 2))
+            self.assertEqual("所有成品均已制作" in str(messages), index >= 1)
+        self.assertIn("CRAFT_TARGET_MET", str(messages))
+        self.assertEqual(state.operation_ledger[-1]["status"], "rejected")
+        self.assertEqual(state.tool_calls, 3)
+        self.assertIsNone(state.evidence.check(state.goal_text, world(3)))
+        self.assertIsNotNone(state.evidence.check(state.goal_text, world(2)))
+        client.request.return_value = {**world(3), "truncated": {"inventory": True}}
+        refused = await runtime._check_repeat_craft(state.evidence, args["arguments"])
+        self.assertEqual(refused["error"]["code"], "CRAFT_RECHECK_UNAVAILABLE")
+        state.evidence.verified_crafts.add("stick")
+        self.assertIsNone(await runtime._check_repeat_craft(state.evidence, {"item_name": "stick"}))
+        client.request.return_value = world(2)
+        self.assertIsNone(await runtime._check_repeat_craft(state.evidence, args["arguments"]))
 
     async def test_skill_internal_calls_preserve_evidence_without_charging_round(self):
         runtime, llm, client, skills = self.skill_runtime()
@@ -421,6 +588,28 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         history = llm.tool_completion.call_args_list[1].args[0]
         self.assertTrue(any("SKILL_REQUIRED" in m.get("content", "")
                             for m in history if m.get("role") == "tool"))
+
+    async def test_mining_plan_does_not_fall_back_to_manual_shaft_from_old_history(self):
+        from app.orchestration.models import Goal
+
+        for explicit in (False, True):
+            runtime, llm, client, _ = self.skill_runtime()
+            catalog, _ = client.catalog.return_value
+            catalog["terrain_step"] = {**demo_definition(), "name": "terrain_step"}
+            goal = Goal(kind="inventory", required_skill="craft_item",
+                        verify_inventory=[{"item": "stone_pickaxe", "mode": "increase", "count": 1}])
+            runtime.planner.decide.return_value = PlanDecision(mode="plan", goal="采石做石镐", outcome=goal, steps=[
+                PlanStep(title="采石", success_criteria="圆石入包", skill="mine_vein"),
+                PlanStep(title="做石镐", success_criteria="石镐入包", skill="craft_item")])
+            llm.tool_completion.side_effect = [
+                {"tool_calls": [tool_call("terrain_step")]},
+                {"tool_calls": [finish_call("还没做成。", status="blocked")]}]
+            message = "逐格开路后再采石制作石镐" if explicit else "自己采石制作石镐"
+            await runtime.run(MessageRequest(player="Steve", message=message))
+            self.assertEqual(client.execute.await_count, int(explicit))
+            history = llm.tool_completion.call_args_list[1].args[0]
+            self.assertEqual(any("SKILL_REQUIRED" in m.get("content", "") for m in history
+                                 if m.get("role") == "tool"), not explicit)
 
     async def test_workbench_placement_can_precede_crafting_skill(self):
         runtime, llm, client, skills = self.skill_runtime()

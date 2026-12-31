@@ -1,6 +1,7 @@
 """SQLite Runtime continuation and execution guards with mocked models."""
 import copy
 import json
+import sqlite3
 import unittest
 
 from app.intent import MessageRequest
@@ -21,6 +22,57 @@ response = test_task_resume.response
 class WorkRuntimeTests(unittest.IsolatedAsyncioTestCase):
     asyncSetUp = test_task_resume.TaskResumeTests.asyncSetUp
     make_runtime = test_task_resume.TaskResumeTests.make_runtime
+
+    async def test_optional_gather_after_blocked_route_and_call_limit_keeps_the_same_goal(self):
+        self.world = world()
+        self.planner.decide.return_value = PlanDecision(mode="direct", outcome={
+            "kind": "inventory", "required_skill": "gather_resource",
+            "verify_inventory": [{"item": "wheat_seeds", "mode": "at_least", "count": 2}]})
+        args = {"resource": "wheat_seeds", "count": 2, "explore": True}
+        target = {"x": 7, "y": 64, "z": 0}
+        steps = []
+
+        def add(name, params, status, **data):
+            steps.append({"tool": name, "arguments": params, "status": status, "request_id": str(len(steps)),
+                          "result": {"success": True, "data": {"status": status, **data}, "error": None}})
+
+        add("inspect_mining_sources", {"item_name": "wheat_seeds"}, "completed",
+            sources=[{"name": "short_grass", "optionalDrop": True}])
+        add("mine_block", {"position": {"x": 2, "y": 64, "z": 0}}, "completed", blockRemoved=True)
+        add("goto_position", target, "pending", movement={"status": "goto", "taskId": 1})
+        add("get_movement_task", {"task_id": 1}, "failed", movement={"taskId": 1, "target": target, "status": "failed"})
+        add("find_interaction_positions", {"position": target}, "completed", candidates=[])
+
+        async def submit(request, **kwargs):
+            self.assertEqual(request.arguments["count"], 2)
+            if self.skills.submit.await_count == 1:
+                before, self.world = self.world, world(wheat_seeds=1)
+                return {"skill": request.skill, "execution_id": "first", "status": "failed", "success": False,
+                        "steps": steps, "calls": len(steps), "error": {"code": "CALL_LIMIT"},
+                        "data": {"item_name": "wheat_seeds", "attempt_count": 2, "attempt_limit": 64,
+                                 "cleared_blocks": 0, "recovery_observation": {"before": before, "after": self.world}}}
+            progress = kwargs["continuation"]
+            self.assertEqual(progress["data"], {"remaining_attempts": 62, "avoid_positions": [target]})
+            self.world = world(wheat_seeds=2)
+            return {"skill": request.skill, "execution_id": "second", "status": "completed", "success": True,
+                    "steps": [], "calls": 4, "error": None, "data": {"item_name": "wheat_seeds"},
+                    "verification": {"verified": True, "before": progress["before"], "after": self.world}}
+
+        self.skills.submit.side_effect = submit
+        self.llm.tool_completion.side_effect = [
+            response("execute_skill", {"skill": "gather_resource", "arguments": args}, op) for op in ("first", "second")
+        ] + [response("finish_task", {"status": "completed", "summary": "种子凑齐了。"}, "done")]
+        result = await self.runtime.run(MessageRequest(player="Steve", message="打草凑齐2个小麦种子，可以换地方找"))
+        self.assertEqual(self.skills.submit.await_count, 2)
+        self.assertEqual(result["reply"], "种子凑齐了。")
+        self.assertIsNone(await self.memory.latest_task_checkpoint("Steve"))
+        db = sqlite3.connect(self.path)
+        self.addCleanup(db.close)
+        saved = db.execute("SELECT data FROM memory_events WHERE type='plan/checkpoint' ORDER BY seq DESC LIMIT 1").fetchone()
+        ledger = json.loads(saved[0])["plan"]["operation_ledger"]
+        self.assertEqual(ledger[0]["status"], "failed")
+        self.assertEqual(ledger[0]["work_progress"]["state"], "completed")
+        self.assertEqual(ledger[1]["work_root_id"], ledger[0]["operation_id"])
 
     async def partial(self):
         self.world = world(oak_log=0)
@@ -143,6 +195,41 @@ class WorkRuntimeTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(work_recovery.active(state.operation_ledger[0]), not steered)
             self.assertEqual(state.operation_ledger[1].get("world_retired") is True, steered)
             self.assertTrue(all((entry.get("history_retired") is True) == steered for entry in state.operation_ledger))
+
+    async def test_separate_log_supply_after_verified_tree_is_not_tree_replay(self):
+        request = MessageRequest(player="Steve", message="砍树，缺料自己补，做木镐")
+        root = {"x": 2, "y": 64, "z": 0}
+        arguments = {"explore": True}
+        progress = work_recovery.WorkProgress(
+            skill="chop_tree", state="completed", reason="verified", item_name="oak_log",
+            arguments=work_recovery.parameters("chop_tree", {**arguments, "root_position": root, "block_name": "oak_log"}),
+            before=world(), after=world(oak_log=2))
+        entry = {"kind": "skill", "name": "chop_tree", "arguments": arguments,
+                 "status": "completed", "work_progress": progress.model_dump()}
+        state = RuntimeState(operation_ledger=[entry])
+        state.evidence.goal = PlanDecision(mode="direct", outcome={"kind": "action", "required_skill": "craft_item"}).outcome
+        extra = {"resource": "oak_log", "count": 3, "allow_clearing": False}
+
+        async def admit(args):
+            return await self.runtime._work_admission(request, state, "gather_resource", args)
+
+        self.assertEqual(await admit(extra), (None, None))
+        self.assertEqual(entry["work_progress"], progress.model_dump())
+        for changed in ({"allow_clearing": True}, {"explore": True}, {"block_name": "oak_log"}):
+            with self.assertRaises(ProgressError):
+                await admit({**extra, **changed})
+        with self.assertRaises(ProgressError):
+            await self.runtime._work_admission(request, state, "chop_tree", arguments)
+        for original in ({"root_position": root, **arguments}, {}, arguments):
+            entry["arguments"] = original
+            if original == arguments:
+                entry["work_progress"]["state"] = "inspect"
+            with self.assertRaises(ProgressError):
+                await admit(extra)
+        entry["work_progress"]["state"] = "completed"
+        state.evidence.goal.required_skill = "chop_tree"
+        with self.assertRaises(ProgressError):
+            await admit(extra)
 
     async def test_legacy_completed_skill_cannot_replay_identical_arguments_without_large_progress_data(self):
         state = RuntimeState(operation_ledger=[{"kind": "skill", "name": "chop_tree", "status": "completed",

@@ -19,8 +19,10 @@ class SkillSubmissionRejected(LLMError):
 class SkillRuntime:
     """Skill 只拿到受限的工具入口，不持有 Minecraft 连接或裸 HTTP 客户端。"""
 
-    def __init__(self, execution: ExecutionContext, *, receipt_windows=None, player: str = "", continuation: dict | None = None):
+    def __init__(self, execution: ExecutionContext, *, receipt_windows=None, player: str = "",
+                 continuation: dict | None = None, goal: str = ""):
         self._execution = execution
+        self.goal = goal
         self._receipt_windows = receipt_windows if receipt_windows is not None else {}
         self._player = player.lower()
         self._continuation = copy.deepcopy(continuation)
@@ -110,7 +112,8 @@ class SkillManager:
                 raise LLMError(409, "SKILL_TOOL_UNAVAILABLE", "该 Skill 依赖的游戏工具尚未注册。")
 
         async def program(execution: ExecutionContext) -> None:
-            runtime = SkillRuntime(execution, receipt_windows=self._receipt_windows, player=request.player, continuation=continuation)
+            runtime = SkillRuntime(execution, receipt_windows=self._receipt_windows, player=request.player,
+                                   continuation=continuation, goal=request.goal)
             before = await runtime.snapshot()
             if before.get("availability", {}).get("player") != "available" or before.get("player", {}).get("alive") is False:
                 raise ExecutionError("BOT_NOT_READY")

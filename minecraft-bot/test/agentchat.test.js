@@ -31,6 +31,75 @@ test('自然语言进度限定玩家与本轮生命周期，停止后旧消息�
   assert.equal(bot.listenerCount('minemateProgress'), 0);
 });
 
+test('远处的草地只说明准备前往，不虚报已取得种子或重复播报', () => {
+  const { createProgress } = require('../src/events/progress');
+  let now = 0;
+  const sent = [];
+  const report = createProgress('Alex', message => sent.push(message), () => now);
+  const event = { username: 'Alex', name: 'inspect_scout_route', args: {
+    origin: { x: 0, y: 64, z: -8 }, block_name: 'short_grass'
+  }, data: { waypoint: { x: 121, y: 63, z: 14 }, observed: { x: 120, y: 63, z: 14 } } };
+  report(event);
+  now += 9000;
+  report(event);
+  assert.deepEqual(sent, ['前面有片草，我过去找种子。']);
+});
+
+test('避让已搜索或受阻方向时仅选到替代站位才提示绕行，重复选择不刷屏', () => {
+  const { createProgress } = require('../src/events/progress');
+  let now = 0;
+  const sent = [];
+  const report = createProgress('Alex', message => sent.push(message), () => now);
+  const event = { username: 'Alex', name: 'inspect_scout_route', args: {
+    avoid: { x: 10, y: 64, z: -1 }
+  }, data: { waypoint: null } };
+  report(event);
+  assert.equal(sent.length, 0);
+  event.data.waypoint = { x: -18, y: 70, z: 8 };
+  report(event);
+  now += 20000;
+  report(event);
+  assert.deepEqual(sent, ['我换个方向，去别处看看。']);
+});
+
+test('高树垫高和拆回分别播报一次，只有实测放置落地或挖除原木才发送', () => {
+  const { createProgress } = require('../src/events/progress');
+  let now = 0;
+  const sent = [];
+  const report = createProgress('Alex', message => sent.push(message), () => now);
+  const step = (args, data) => report({ username: 'Alex', name: 'terrain_step', args, data });
+  const logs = [{ name: 'spruce_log' }];
+  const up = { direction: 'up', scaffold_block: 'spruce_log' };
+  step(up, { placedBlocks: logs, landed: false });
+  step(up, { placedBlocks: [], landed: true });
+  step({ direction: 'down', target_block: 'spruce_log' }, { dugBlocks: [{ name: 'spruce_leaves' }] });
+  assert.deepEqual(sent, []);
+  step(up, { placedBlocks: logs, landed: true });
+  now += 7000;
+  step(up, { placedBlocks: logs, landed: true });
+  step({ direction: 'down' }, { dugBlocks: logs });
+  now += 7000;
+  step({ direction: 'down' }, { dugBlocks: logs });
+  assert.deepEqual(sent, ['我用原木垫高了一点。', '我在往下走，顺便拆掉脚下的原木。']);
+});
+
+test('清除薄雪只反馈实际清雪，普通挖掘不假定掉落或入包', () => {
+  const { createProgress } = require('../src/events/progress');
+  let now = 0;
+  const sent = [];
+  const report = createProgress('Alex', message => sent.push(message), () => now);
+  const dig = (args, blockRemoved) => report({ username: 'Alex', name: 'mine_block', args,
+    data: { blockRemoved, possibleDrops: [], inventoryDeltas: [], pickupVerified: false } });
+  const snow = { block_name: 'snow', clear_snow_layer: true };
+  dig(snow, false);
+  assert.deepEqual(sent, []);
+  dig(snow, true);
+  now += 7000;
+  dig(snow, true);
+  dig({ block_name: 'stone' }, true);
+  assert.deepEqual(sent, ['我在清理地上的积雪。', '挖开了，我看看有没有掉东西。']);
+});
+
 test('进度按阶段去重并限频，不输出工具原文', () => {
   const { createProgress } = require('../src/events/progress');
   let now = 0;

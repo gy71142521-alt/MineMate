@@ -23,12 +23,18 @@ class MineVein(Skill):
     required_tools = metadata.REQUIRED_TOOLS
 
     async def execute(self, runtime, parameters) -> dict:
+        if parameters.strategy == "prospect":
+            from .prospect import Prospect
+            return await Prospect(runtime, parameters).run()
         if parameters.strategy == "adjacent":
             return await _MineVein(runtime, parameters).run()
         from .region import RegionVein
         return await RegionVein(runtime, parameters).run()
 
     def verify(self, parameters, data, before, after):
+        if parameters.strategy == "prospect":
+            from .prospect import verify_prospect
+            return verify_prospect(parameters, data, before, after)
         if parameters.strategy == "region":
             from .region import verify_region
             return verify_region(parameters, data, before, after)

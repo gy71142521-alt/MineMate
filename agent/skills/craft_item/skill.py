@@ -255,6 +255,14 @@ class _Craft:
         if candidates[0].get("kind") != "item" or not isinstance(candidates[0].get("name"), str):
             raise ExecutionError("INVALID_RESOURCE_RESULT")
         self.data["item_name"] = candidates[0]["name"]
+        # 只拒绝原话和注册表形态明确相反的选择，不推断木种、不替换请求。
+        form = candidates[0].get("placementForm")
+        goal = getattr(self.runtime, "goal", "")
+        if form and isinstance(goal, str) and form not in goal and (
+                (form == "楼梯" and "台阶" in goal) or (form == "台阶" and "楼梯" in goal)):
+            self.data["placement_form"] = form
+            self.progress("craft_shape_mismatch")
+            raise ExecutionError("CRAFT_SHAPE_MISMATCH")
         self.data["initial_count"] = inventory_counts(world).get(self.data["item_name"], 0)
         self.data["current_count"] = self.data["initial_count"]
         recipe = await self.recipe(supply=True)

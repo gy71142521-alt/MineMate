@@ -16,22 +16,55 @@ const LIMITS = Object.freeze({
 // Pathfinder 2.4 在实体地面先比较支撑块 Y，在水中则直接返回落脚格。
 // 统一用实际脚部坐标限制一级下坡，避免正常楼梯下不去或落入较深的水。
 class SafeMovements extends Movements {
-  setCanopyDescent(enabled) {
-    this.maxDropDown = enabled ? 4 : 2;
+  getBlock(...args) {
+    const block = super.getBlock(...args);
+    if (this.cacti && block.name === 'cactus') this.cacti.add(block.position);
+    return block;
+  }
+
+  getNeighbors(node) {
+    // 复用本次寻路扩展已经读到的方块。仅仅不踩仙人掌仍会在斜穿时擦伤。
+    this.cacti = new Set();
+    try {
+      const moves = super.getNeighbors(node);
+      if (!this.cacti.size) return moves;
+      for (const move of moves) {
+        for (const p of this.cacti) {
+          if (p.y >= move.y - 1 && p.y <= move.y + 1 &&
+              Math.abs(p.x - move.x) + Math.abs(p.z - move.z) <= 1) {
+            move.cost += 8;
+            break;
+          }
+        }
+      }
+      return moves;
+    } finally {
+      this.cacti = null;
+    }
+  }
+
+  setCanopyDescent(enabled, scouting = false) {
+    this.maxDropDown = enabled ? 4 : scouting ? 3 : 2;
     this.canopyDescent = enabled;
+    this.scouting = scouting;
   }
 
   getLandingBlock(node, direction) {
     const landing = super.getLandingBlock(node, direction);
     if (!landing || node.y - landing.position.y <= 1) return landing;
-    if (!this.canopyDescent || node.y - landing.position.y > 3 || landing.liquid || !landing.safe) return null;
+    if (landing.liquid || !landing.safe || node.y - landing.position.y > 3) return null;
     const from = this.getBlock(node, 0, -1, 0);
     const ground = this.getBlock(landing.position, 0, -1, 0);
-    if (!from.name?.endsWith('_leaves') || !/^(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|stone|\w+_leaves)$/.test(ground.name)) return null;
+    const terrain = /^(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|stone|andesite|diorite|granite|snow_block)$/;
+    const slope = this.scouting && node.y - landing.position.y === 2 && terrain.test(from.name) && terrain.test(ground.name);
+    const canopy = this.canopyDescent && from.name?.endsWith('_leaves') &&
+      /^(?:grass_block|dirt|coarse_dirt|rooted_dirt|podzol|stone|\w+_leaves)$/.test(ground.name);
+    if (!slope && !canopy) return null;
     if (!ground.shapes?.some(s => s.length === 6 && s.every((v, i) => v === (i < 3 ? 0 : 1)))) return null;
     for (let y = landing.position.y; y <= node.y; y++) {
       const b = this.getBlock(node, direction.x, y - node.y, direction.z);
-      if (!b.safe || b.liquid || !['air', 'cave_air', 'short_grass', 'tall_grass'].includes(b.name)) return null;
+      const snow = slope && y === landing.position.y && b.name === 'snow' && b.shapes?.length === 0;
+      if (!b.safe || b.liquid || !(snow || ['air', 'cave_air', 'short_grass', 'tall_grass'].includes(b.name))) return null;
     }
     return landing;
   }
@@ -44,6 +77,14 @@ function createSafeMovements(bot) {
   movements.allow1by1towers = false;
   movements.exclusionAreasPlace.push(() => Infinity);
   movements.allowParkour = false;
+  // Pathfinder 把完整碰撞体默认视为可落脚的平台。
+  for (const name of ['cactus', 'magma_block', 'campfire', 'soul_campfire', 'powder_snow']) {
+    const id = bot.registry.blocksByName[name]?.id;
+    if (id !== undefined) {
+      movements.fences.add(id);
+      movements.blocksToAvoid.add(id);
+    }
+  }
   movements.allowFreeMotion = false;
   movements.canOpenDoors = false;
   movements.setCanopyDescent(false);
@@ -55,6 +96,15 @@ const validPosition = (p) => [p?.x, p?.y, p?.z].every(Number.isFinite);
 const distance = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 let nextTaskId = 0;
+
+// Pathfinder 2.4 在返回 partial 路径时会把仍在 A* 队列中的节点
+// 原地转换到方块中心。精确站位比较水平脚部格，垂直高度仍需相等。
+class FootGoal extends GoalNear {
+  isEnd(node) {
+    if (this.rangeSq !== 0) return super.isEnd(node);
+    return Math.floor(node.x) === this.x && node.y === this.y && Math.floor(node.z) === this.z;
+  }
+}
 
 // 所有移动工具复用同一实例；同步返回执行结果，异步结果通过 result 事件通知。
 function createMovementController(bot, { ownerUsername = '', pathfinding = {}, logger = console } = {}) {
@@ -108,7 +158,7 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
     // 必须先清除任务再触发插件事件，避免同步的 goal_updated 误判任务。
     task = null;
     if (previous) {
-      if (previous.canopyDescent) bot.pathfinder?.movements?.setCanopyDescent?.(false);
+      if (previous.canopyDescent || previous.scouting) bot.pathfinder?.movements?.setCanopyDescent?.(false);
       clearInterval(previous.timer);
       remember(previous, 'cancelled', '移动任务已取消或被替换。');
     }
@@ -206,9 +256,10 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
       checkpoint: { x: bot.entity.position.x, y: bot.entity.position.y, z: bot.entity.position.z }
     };
     task = current;
+    if (current.type === 'goto' && goal.rangeSq === 0) current.startDistance = distance(current.target, current.checkpoint);
     remember(current, 'running');
     try {
-      if (current.canopyDescent) bot.pathfinder.movements.setCanopyDescent(true);
+      if (current.canopyDescent || current.scouting) bot.pathfinder.movements.setCanopyDescent(current.canopyDescent, current.scouting);
       bot.pathfinder.setGoal(goal, type === 'follow');
       controls.applyModes();
       current.timer = setInterval(() => watch(current), LIMITS.checkInterval);
@@ -262,7 +313,8 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
     }
     const canopyDescent = navigation.canopyDescent === true && target.y < bot.entity.position.y &&
       bot.blockAt(bot.entity.position.floored().offset(0, -1, 0))?.name.endsWith('_leaves');
-    return start(username, 'goto', new GoalNear(target.x, target.y, target.z, arrivalRange), { target, canopyDescent }, "好，我过去。");
+    const scouting = navigation.dryWaypoint === true && arrivalRange === 0;
+    return start(username, 'goto', new FootGoal(target.x, target.y, target.z, arrivalRange), { target, canopyDescent, scouting }, "好，我过去。");
   }
 
   function stop(username) {
@@ -326,6 +378,17 @@ function createMovementController(bot, { ownerUsername = '', pathfinding = {}, l
   }
 
   function onPathReset(reason) {
+    // Pathfinder 在 stuck 后会自行清理按键，并在下一物理帧从当前位置重算。
+    // 仅限探路或已走到精确站位最后两格，不另发导航或续期原任务。
+    if (reason === 'stuck' && task?.startDistance != null && !task.replanned &&
+        bot.pathfinder.goal === task.goal && validPosition(bot.entity?.position)) {
+      const remaining = distance(task.target, bot.entity.position);
+      if ((task.scouting || remaining <= 2) && task.startDistance - remaining >= 2) {
+        task.replanned = true;
+        logger.log(`[Movement] 行进受阻，从当前站位重算一次 task=${task.taskId}`);
+        return;
+      }
+    }
     if (task && ['stuck', 'dig_error', 'place_error', 'no_scaffolding_blocks'].includes(reason)) {
       finishAfterEvent(task, false, 'failed', '寻路执行受阻，已停止；请检查地形后重新发出指令。');
     }

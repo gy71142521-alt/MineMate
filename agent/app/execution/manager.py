@@ -307,6 +307,17 @@ class TaskManager:
             entry["status"] = "uncertain" if uncertain else "failed"
             with suppress(LLMError, ExecutionError):
                 entry["after"] = evidence(await self._snapshot(record))
+            # 原导航可能在长轮询期间结束。核对同一任务的终态，给 Skill 与
+            # 同步导航相同的受阻信号。取消、缺失回执或 ID 不符不得触发绕行。
+            if name == "get_movement_task" and result["success"] and data.get("status") == "failed":
+                movement = data.get("movement")
+                if isinstance(movement, dict) and movement.get("taskId") == arguments.get("task_id"):
+                    if movement.get("status") == "failed":
+                        raise ExecutionError("NAVIGATION_FAILED")
+                    if movement.get("status") == "cancelled":
+                        raise ExecutionError("NAVIGATION_CANCELLED")
+                entry["status"] = "uncertain"
+                raise ExecutionError("UNCONFIRMED_RESULT", uncertain=True)
             raise ExecutionError(error_code if not result["success"] else "UNCONFIRMED_RESULT" if uncertain else "STEP_FAILED", uncertain=uncertain)
         entry["status"] = data.get("status", "completed")
         return result

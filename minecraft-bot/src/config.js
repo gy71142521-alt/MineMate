@@ -91,7 +91,9 @@ function parseConfig(env) {
     playerCooldown: readPositiveInteger(env, 'AGENT_PLAYER_COOLDOWN_MS', DEFAULT_AGENT.playerCooldown, 60000)
   };
 
-  return { host, port: Number(portText), username, auth, ownerUsername, pathfinding, perception, http, agent };
+  const keepAliveTimeout = readPositiveInteger(env, 'MC_KEEPALIVE_TIMEOUT_MS', 30000, 120000);
+  if (keepAliveTimeout < 30000) throw new Error('MC_KEEPALIVE_TIMEOUT_MS 不得低于 30000 毫秒。');
+  return { host, port: Number(portText), username, auth, ownerUsername, keepAliveTimeout, pathfinding, perception, http, agent };
 }
 
 function loadConfig() {

@@ -31,6 +31,97 @@ def entry(**kwargs):
 
 
 class WorkRecoveryTests(unittest.TestCase):
+    def test_only_empty_read_only_building_material_search_has_no_work_to_resume(self):
+        raw = observation(quantity=0)
+        raw["error"]["code"] = "RESOURCE_NOT_FOUND"
+        data = raw["data"]
+        data["data"].update(attempt_count=0, blocks_mined=0, collected=0,
+                            sources=["oak_log"], sources_truncated=False)
+        data["calls"] = 3
+        data["steps"] = [{"tool": tool, "request_id": str(i), "status": "completed", "arguments": {},
+                          "result": {"success": True, "error": None, "data": {"status": "completed"}}}
+                         for i, tool in enumerate(["resolve_resource", "inspect_mining_sources", "find_block"])]
+        data["steps"][-1]["arguments"] = {"block_name": "oak_log"}
+        data["steps"][-1]["result"]["data"].update(blocks=[], truncated=False)
+        start = begin_operation("lookup", "skill", "gather_resource", arguments())
+        def settle(value):
+            return settle_operation(start, "failed", value, building_supplies=True)
+        saved = settle(raw)
+        self.assertEqual(saved["status"], "failed")
+        self.assertTrue(saved["evidence"]["empty_material_search"])
+        self.assertEqual(saved["node_request_ids"], ["0", "1", "2"])
+        self.assertNotIn("work_progress", saved)
+        self.assertIn("work_progress", settle_operation(start, "failed", raw))
+        for tool in ("mine_block", "clear_path", "collect_item", "goto_position"):
+            modified = copy.deepcopy(raw)
+            modified["data"]["steps"][1]["tool"] = tool
+            self.assertIn("work_progress", settle(modified))
+        for missing in ("truncated", "inventory", "attempt", "missing_step", "uncertain"):
+            modified = copy.deepcopy(raw)
+            d = modified["data"]
+            if missing == "truncated":
+                d["steps"][-1]["result"]["data"]["truncated"] = True
+            elif missing == "inventory":
+                d["data"]["recovery_observation"]["after"] = world(oak_log=1)
+            elif missing == "attempt":
+                d["data"]["attempt_count"] = 1
+            elif missing == "missing_step":
+                d["calls"] += 1
+            else:
+                d["steps"][-1]["result"]["data"]["status"] = "uncertain"
+            self.assertNotIn("empty_material_search", settle(modified)["evidence"])
+
+    def test_verified_chop_can_replace_only_an_incidental_empty_log_lookup(self):
+        from app.orchestration.models import PlanDecision, Goal, PlanStep
+
+        plan = PlanDecision(mode="plan", goal="砍树做木镐", outcome=Goal(kind="inventory",
+            required_skill="craft_item", verify_inventory=[{"item": "wooden_pickaxe", "mode": "increase", "count": 1}]),
+            steps=[PlanStep(title="砍树", success_criteria="取得原木", skill="chop_tree"),
+                   PlanStep(title="木镐", success_criteria="新增木镐", skill="craft_item")])
+        args = {**arguments(), "explore": True, "block_name": "oak_log"}
+        start = begin_operation("lookup", "skill", "gather_resource", args)
+        raw = observation(quantity=0)
+        raw["error"]["code"] = "RESOURCE_NOT_FOUND"
+        data = raw["data"]
+        data["data"].update(attempt_count=0, blocks_mined=0, collected=0,
+                            sources=["oak_log"], sources_truncated=False)
+        data["calls"] = 4
+        data["steps"] = [{"tool": tool, "request_id": str(i), "status": "completed", "arguments": {},
+                          "result": {"success": True, "error": None, "data": {"status": "completed"}}}
+                         for i, tool in enumerate(["resolve_resource", "resolve_resource", "inspect_mining_sources", "find_block"])]
+        data["steps"][1]["arguments"] = {"query": "oak_log", "kind": "block"}
+        data["steps"][2]["arguments"] = data["steps"][3]["arguments"] = {"block_name": "oak_log"}
+        data["steps"][3]["result"]["data"].update(blocks=[], truncated=False)
+        lookup = settle_operation(start, "failed", raw)
+        self.assertTrue(work.active(lookup))
+        tree = {"name": "chop_tree", "status": "completed", "operation_id": "cut", "work_progress": {
+            "skill": "chop_tree", "state": "completed", "reason": "verified", "item_name": "oak_log",
+            "arguments": work.parameters("chop_tree", {}), "before": world(), "after": world(oak_log=3)}}
+        for case in ("normal", "quantity", "explicit", "other", "no_gain", "movement", "mismatch", "failed"):
+            with self.subTest(case=case):
+                old, cut, goal = copy.deepcopy((lookup, tree, plan))
+                if case == "quantity":
+                    goal.outcome.verify_inventory[0].item = "oak_log"
+                elif case == "explicit":
+                    goal.steps[1].skill = "gather_resource"
+                elif case == "other":
+                    cut["work_progress"].update(item_name="birch_log", after=world(birch_log=3))
+                elif case == "no_gain":
+                    cut["work_progress"]["after"] = world()
+                elif case in {"movement", "mismatch"}:
+                    invalid = copy.deepcopy(raw)
+                    if case == "movement":
+                        invalid["data"]["steps"][1]["tool"] = "goto_position"
+                    else:
+                        invalid["data"]["steps"][1]["arguments"]["query"] = "birch_log"
+                    old = settle_operation(start, "failed", invalid)
+                elif case == "failed":
+                    cut["status"] = "failed"
+                work.reconcile_log_searches([old, cut], cut, goal)
+                self.assertEqual(work.active(old), case != "normal")
+                self.assertEqual(old["status"], "failed")
+                self.assertEqual(old["evidence"].get("superseded_by"), "cut" if case == "normal" else None)
+
     def test_partial_quantity_is_original_total_not_an_extra_request(self):
         progress = work.value(entry())
         self.assertEqual(progress.state, "partial")
@@ -99,6 +190,33 @@ class WorkRecoveryTests(unittest.TestCase):
         self.assertTrue(work.settled_steps([pending, ended]))
         self.assertFalse(work.settled_steps([ended]))
         self.assertFalse(work.settled_steps([pending, ended, ended]))
+
+        failed = copy.deepcopy(ended)
+        failed["status"] = failed["result"]["data"]["status"] = "failed"
+        failed["result"]["data"]["movement"]["status"] = "failed"
+        polling = copy.deepcopy(pending)
+        polling.update(tool="get_movement_task", request_id="waiting", arguments={"task_id": 3})
+        pending["result"]["data"]["movement"]["status"] = "goto"
+        polling["result"]["data"]["movement"]["status"] = "running"
+        self.assertTrue(work.settled_steps([pending, polling, failed]))
+        self.assertFalse(work.settled_steps([polling, failed]))
+        self.assertFalse(work.settled_steps([pending, failed, ended]))
+        for variant in ("cancelled", "running", "mismatch", "query_failed", "unknown", "bad_argument"):
+            with self.subTest(variant=variant):
+                invalid = copy.deepcopy(failed)
+                response = invalid["result"]
+                movement = response["data"]["movement"]
+                if variant == "mismatch":
+                    movement["taskId"] = 4
+                elif variant == "bad_argument":
+                    invalid["arguments"]["task_id"] = 5
+                elif variant == "query_failed":
+                    response["success"] = False
+                elif variant == "unknown":
+                    response["data"]["status"] = "uncertain"
+                else:
+                    movement["status"] = variant
+                self.assertFalse(work.settled_steps([pending, invalid]))
 
     def test_ledger_pruning_protects_work_contract_and_placement_proof(self):
         ledger = [entry(), {"operation_id": "place", "kind": "tool", "name": "place_block", "status": "completed",

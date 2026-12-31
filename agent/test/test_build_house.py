@@ -39,8 +39,12 @@ class Site:
                     "grass": self.grass.copy(),
                     "complete": arguments.get("placed") == 55 and self.complete}
         elif tool == "mine_block":
-            assert arguments["block_name"] == "short_grass"
-            self.grass.remove(arguments["position"])
+            if arguments["block_name"] == "snow":
+                assert arguments["clear_snow_layer"] is True
+                self.grass.remove({**arguments["position"], "plant": "snow"})
+            else:
+                assert arguments["block_name"] == "short_grass" and "clear_snow_layer" not in arguments
+                self.grass.remove(arguments["position"])
             data = {"blockRemoved": True}
         elif tool == "goto_position":
             assert arguments["arrival_range"] == 0
@@ -60,6 +64,28 @@ class Site:
 
 
 class HouseTests(unittest.IsolatedAsyncioTestCase):
+    async def test_search_only_when_allowed_and_before_starting_work(self):
+        class Forest(Site):
+            async def call(self, tool, arguments, *, operation_id):
+                if tool == "inspect_house_site" and self.position["x"] == 0:
+                    self.calls.append(tool)
+                    raise ExecutionError("NO_HOUSE_SITE")
+                if tool == "inspect_scout_route":
+                    self.calls.append(tool)
+                    return {"data": {"waypoint": self.center.copy()}}
+                return await super().call(tool, arguments, operation_id=operation_id)
+
+        skill = BuildHouse()
+        site = Forest()
+        with self.assertRaisesRegex(ExecutionError, "NO_HOUSE_SITE"):
+            await skill.execute(site, HouseParameters())
+        self.assertEqual(site.calls, ["inspect_house_site"])
+        site = Forest()
+        result = await skill.execute(site, HouseParameters(explore=True))
+        self.assertEqual(site.calls[:4], ["inspect_house_site", "inspect_scout_route", "goto_position", "inspect_house_site"])
+        self.assertEqual(result["waypoints"], [site.center])
+        self.assertEqual(result["placed"], 55)
+
     async def test_batches_checked_against_structure_inventory_and_dimension(self):
         site, skill, params = Site(), BuildHouse(), HouseParameters(block_name="oak_planks")
         before = await site.snapshot()
@@ -97,6 +123,13 @@ class HouseTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(error.exception.uncertain)
         self.assertEqual(site.progress["placed"], 8)
         self.assertEqual(site.calls.count("build_house_batch"), 2)
+
+    async def test_single_layer_of_snow_rechecked_before_clearing(self):
+        site = Site()
+        site.grass = [{**site.center, "plant": "snow"}]
+        data = await BuildHouse().execute(site, HouseParameters())
+        self.assertEqual(data["cleared"], 1)
+        self.assertFalse(site.grass)
 
     async def test_only_planned_grass_is_removed_after_rechecking_site(self):
         site = Site()

@@ -39,6 +39,28 @@ class PlannerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(decision.reason, "planner_fallback")
         self.assertEqual(llm.plan.await_count, 2)
 
+    async def test_table_review_preserves_carried_table_and_other_final_counts(self):
+        tool = {"item": "wooden_pickaxe", "count": 1, "mode": "increase"}
+        table = {"item": "crafting_table", "count": 1, "mode": "increase"}
+        def plan(*items):
+            return {"mode": "plan", "goal": "制作", "steps": [
+                {"title": "合成工作台", "success_criteria": "制作时新增", "verify_inventory": table},
+                {"title": "合成工具", "success_criteria": "工具入包"}],
+                "outcome": {"kind": "inventory", "verify_inventory": list(items)}}
+        for response, expected in [(plan(tool), [tool]), (plan(tool, table), [tool, table]),
+                                   (plan(table), [tool, table]), ({"mode": "plan"}, [tool, table])]:
+            planner, llm = self.planner([plan(tool, table), response])
+            decision = await planner.decide([], [])
+            self.assertEqual(llm.plan.await_count, 2)
+            self.assertIn("最终背包验收", llm.plan.await_args.args[0][-1]["content"])
+            draft = llm.plan.await_args.args[0][-2]
+            self.assertEqual(draft["role"], "assistant")
+            self.assertEqual(json.loads(draft["content"])["outcome"]["verify_inventory"], [tool, table])
+            self.assertEqual([c.model_dump() for c in decision.outcome.verify_inventory], expected)
+        planner, llm = self.planner([plan(table)])
+        await planner.decide([], [])
+        self.assertEqual(llm.plan.await_count, 1)
+
     async def test_disabled_planner_is_direct_without_call(self):
         planner, llm = self.planner([])
         planner.enabled = False

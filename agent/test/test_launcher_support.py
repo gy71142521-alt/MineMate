@@ -1,4 +1,5 @@
 """临时配置、回环 HTTP 和隐藏 Tk 测试；不启动 Bot、不消耗模型费用。"""
+import gc
 import importlib
 import json
 import os
@@ -210,6 +211,9 @@ class LauncherUiTests(unittest.TestCase):
             root = tk.Tk()
         except tk.TclError as error:
             self.skipTest(f"Tk不可用：{type(error).__name__}")
+        # 等测试函数释放 app 等局部引用后，在创建 Tk 的线程回收循环引用。
+        # 否则后续 HTTP 工作线程可能恰好触发 Tk 变量的析构。
+        self.addCleanup(gc.collect)
         root.withdraw()
         with tempfile.TemporaryDirectory() as directory:
             project = Path(directory)

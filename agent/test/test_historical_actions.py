@@ -20,6 +20,24 @@ def receipt(name="craft_item"):
 
 
 class HistoricalActionTests(unittest.TestCase):
+    def test_verified_house_and_unverified_tree_are_reported_separately(self):
+        for logs, house in ((True, True), (False, True), (True, False)):
+            with self.subTest(logs=logs, house=house):
+                evidence = Evidence(goal=Goal(kind="action", required_skill="build_house"))
+                checks = {"trunk_cleared": True, "logs_collected": logs, "scaffolds_recovered": True,
+                          "same_dimension": True, "returned_to_ground": False}
+                evidence.observe("execute_skill", {"success": False, "error": {"code": "GOAL_NOT_VERIFIED"},
+                    "data": {"skill": "chop_tree", "status": "failed", "verification": {"verified": False,
+                             "checks": [{"criterion": k, "passed": v} for k, v in checks.items()]}}}, True)
+                evidence.observe("execute_skill", {"success": house, "data": {"skill": "build_house",
+                    "status": "completed" if house else "failed", "verification": {"verified": house}}}, True)
+                rejection = evidence.check("采集木材盖小屋", world())
+                self.assertTrue(rejection)
+                report = evidence.partial_summary(rejection)
+                self.assertEqual("小屋已建好" in report, house)
+                self.assertEqual("原木也捡到了" in report, logs and house)
+                self.assertNotIn("chop_tree", evidence.actions)
+
     def test_consumed_intermediate_work_satisfies_only_historical_action_guards(self):
         evidence = Evidence(initial=world(), goal=Goal(kind="action", required_skill="deposit_items"),
                             actions={"deposit_items"}, verified_skills={"deposit_items"}, observed=True)

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const { startBot, describeError, formatReason } = require('../src/bot');
 
-function setup(auth = 'offline') {
+function setup(auth = 'offline', keepAliveTimeout) {
   const bot = new EventEmitter();
   // 实际游戏名可能与 Microsoft 缓存标识不同，必须按 bot.username 过滤。
   bot.username = 'ActualBotName';
@@ -43,7 +43,7 @@ function setup(auth = 'offline') {
   movement.goTo = (...args) => { moveCalls.push(['goto', ...args]); return { message: '开始前往' }; };
   let failures = 0;
   bot.chat = (message) => sent.push(message);
-  const result = startBot({ host: '127.0.0.1', port: 51234, username: 'MineMate', auth }, {
+  const result = startBot({ host: '127.0.0.1', port: 51234, username: 'MineMate', auth, keepAliveTimeout }, {
     createBot: (options) => { calls.push(options); return bot; },
     createMovement: (instance) => { assert.equal(instance, bot); return movement; },
     createPerceptionModule: (instance) => { assert.equal(instance, bot); return perception; },
@@ -52,6 +52,14 @@ function setup(auth = 'offline') {
   });
   return { bot, result, sent, logs, errors, calls, movement, perception, moveCalls, failures: () => failures };
 }
+
+test('心跳等待时间传给 Mineflayer，不重连或重发断线前操作', () => {
+  const state = setup('offline', 90000);
+  assert.equal(state.calls[0].checkTimeoutInterval, 90000);
+  state.bot.emit('end', 'keepAliveError');
+  assert.equal(state.calls.length, 1);
+  assert.equal(state.sent.length, 0);
+});
 
 test('传递指定认证与端口；首次进入游戏欢迎一次', () => {
   for (const auth of ['offline', 'microsoft']) {

@@ -12,9 +12,10 @@ from typing import Literal
 from pydantic import Field
 
 from ..execution.manager import ExecutionError
+from .checks import Access
 from .checkpoints import _counts
 from .lifecycle import unknown_effects
-from .models import StrictModel
+from .models import PlanDecision, StrictModel
 from .withdrawal_progress import ProgressError
 
 WORK_SKILLS = frozenset({"gather_resource", "mine_vein", "chop_tree"})
@@ -62,6 +63,14 @@ def value(entry: dict) -> WorkProgress:
             key(cell["position"])
             if not isinstance(cell["name"], str):
                 raise ValueError("invalid work cell")
+        if result.skill == "gather_resource" and result.data:
+            remaining = result.data["remaining_attempts"]
+            avoid = result.data["avoid_positions"]
+            if (result.state != "partial" or not result.arguments["explore"]
+                    or type(remaining) is not int or not 1 <= remaining < 64
+                    or not isinstance(avoid, list) or not 1 <= len(avoid) <= 16
+                    or len({key(p) for p in avoid}) != len(avoid)):
+                raise ValueError("invalid gathering detour")
         if result.state == "partial" and result.skill != "gather_resource":
             if not result.data or any(s.get("recovered") is not True for s in result.data.get("scaffolds", [])):
                 raise ValueError("missing spatial progress")
@@ -97,21 +106,105 @@ def settled_steps(steps: list) -> bool:
             return False
         identities.add(identity)
         data = result.get("data") or {}
-        if step.get("status") == "pending":
-            if name not in {"goto_position", "get_movement_task"}:
-                return False
-            task = (data.get("movement") or {}).get("taskId")
-            if type(task) is not int:
-                return False
-            pending.add(task)
-        elif step.get("status") not in {"completed", "failed", "rejected"}:
+        status = step.get("status")
+        if status not in {"pending", "completed", "failed", "rejected"}:
             return False
-        if name == "get_movement_task" and step.get("status") == "completed":
-            task = (step.get("arguments") or {}).get("task_id")
-            if task not in pending or (data.get("movement") or {}).get("taskId") != task:
+        if status == "pending" or name == "get_movement_task":
+            movement = data.get("movement") or {}
+            task = movement.get("taskId")
+            if (type(task) is not int or result.get("success") is not True or result.get("error")
+                    or data.get("status") != status):
                 return False
-            pending.remove(task)
+            if (status == "pending" and movement.get("status") not in (None, "running", "pending")
+                    and not (name == "goto_position" and movement.get("status") == "goto")):
+                return False
+            if name == "goto_position":
+                if task in pending:
+                    return False
+                pending.add(task)
+                continue
+            requested = (step.get("arguments") or {}).get("task_id")
+            if name != "get_movement_task" or type(requested) is not int or requested != task or task not in pending:
+                return False
+            # 同一任务明确受阻也已结束。失败、取消、在途和读取失败不能混用。
+            if status == "failed":
+                if movement.get("status") != "failed":
+                    return False
+            elif status == "completed":
+                if movement.get("status") not in (None, "arrived"):
+                    return False
+            elif status != "pending":
+                return False
+            if status != "pending":
+                pending.remove(task)
     return not pending
+
+
+def empty_material_search(result: dict, contract: dict) -> bool:
+    """只认查无材料的完整只读回执。已有采集进度不走这里。"""
+    try:
+        envelope = result["data"]
+        details, steps = envelope["data"], envelope["steps"]
+        args = contract["arguments"]
+        if (contract["skill"] != "gather_resource" or contract["state"] != "partial"
+                or result["success"] is not False or result["error"]["code"] != "RESOURCE_NOT_FOUND"
+                or args.get("tool_name")
+                or details["attempt_count"] != 0 or details["blocks_mined"] != 0
+                or details["collected"] != 0 or details["sources_truncated"]
+                or not details["sources"] or envelope["calls"] != len(steps)):
+            return False
+        dimension = contract["before"]["player"]["dimension"]
+        if _counts(contract["before"], dimension) != _counts(contract["after"], dimension):
+            return False
+        expected = ["resolve_resource"]
+        if args.get("block_name"):
+            if (steps[1]["arguments"] != {"query": args["block_name"], "kind": "block"}
+                    or steps[2]["arguments"].get("block_name") != args["block_name"]
+                    or details["sources"] != [args["block_name"]]):
+                return False
+            expected.append("resolve_resource")
+        expected.append("inspect_mining_sources")
+        first_search = len(expected)
+        expected.extend(["find_block"] * len(details["sources"]))
+        if [s["tool"] for s in steps] != expected:
+            return False
+        for s in steps:
+            receipt = s["result"]
+            if (s["status"] != "completed" or receipt["success"] is not True or receipt.get("error")
+                    or receipt["data"]["status"] != "completed"):
+                return False
+        return all(s["arguments"]["block_name"] == source and s["result"]["data"]["blocks"] == []
+                   and s["result"]["data"]["truncated"] is False
+                   for s, source in zip(steps[first_search:], details["sources"], strict=True))
+    except (ExecutionError, KeyError, IndexError, TypeError, ValueError, AttributeError):
+        return False
+
+
+def reconcile_log_searches(ledger: list[dict], tree: dict, plan: PlanDecision | None) -> None:
+    """仅处理制作计划中临时选的找料方式。保持独立数量要求和实际进度。"""
+    if (not plan or plan.outcome.required_skill != "craft_item" or not plan.outcome.verify_inventory
+            or not any(s.skill == "chop_tree" for s in plan.steps)
+            or any(s.skill == "gather_resource" for s in plan.steps)
+            or tree.get("status") != "completed" or tree.get("name") != "chop_tree" or not active(tree)):
+        return
+    completed = value(tree)
+    item = completed.item_name
+    if (completed.state != "completed" or completed.skill != "chop_tree"
+            or any(c.item == item for c in plan.outcome.verify_inventory)
+            or any(s.verify_inventory and s.verify_inventory.item == item for s in plan.steps)):
+        return
+    dimension = completed.before["player"]["dimension"]
+    if _counts(completed.after, dimension).get(item, 0) <= _counts(completed.before, dimension).get(item, 0):
+        return
+    for entry in ledger:
+        if (entry.get("status") != "failed" or not active(entry)
+                or not (entry.get("evidence") or {}).get("empty_material_search")):
+            continue
+        old = value(entry)
+        if (old.state == "partial" and old.skill == "gather_resource" and old.item_name == item
+                and old.after["player"]["dimension"] == dimension):
+            entry["work_retired"] = True
+            entry["evidence"]["superseded_by"] = tree["operation_id"]
 
 
 def _cells(skill: str, details: dict, steps: list, previous: WorkProgress | None) -> list[dict]:
@@ -147,6 +240,40 @@ def _cells(skill: str, details: dict, steps: list, previous: WorkProgress | None
     return list(cells.values())
 
 
+def _optional_gather_detour(result: dict, args: dict, before: dict, after: dict, limit: int) -> dict:
+    """一次采集达到调用上限时，保存已排除的站位，续做仍消耗原方块预算。"""
+    envelope = result["data"]
+    details = envelope["data"]
+    item = args["resource"]
+    dimension = before["player"]["dimension"]
+    if ((result.get("error") or {}).get("code") != "CALL_LIMIT" or not args["explore"]
+            or not _counts(before, dimension).get(item, 0) < _counts(after, dimension).get(item, 0) < args["count"]
+            or details.get("cleared_blocks") != 0 or details.get("waypoints")):
+        return {}
+    used = details.get("attempt_count")
+    if type(used) is not int or not 0 < used < limit <= 64 or details.get("attempt_limit") != limit:
+        return {}
+    sources = next((step["result"]["data"].get("sources") for step in envelope["steps"]
+                    if step["tool"] == "inspect_mining_sources" and step["status"] == "completed"
+                    and step["result"].get("success") and step["arguments"].get("item_name") == item), None)
+    if not sources or not all(source.get("optionalDrop") is True for source in sources):
+        return {}
+    access = Access()
+    access.observe_skill("gather_resource", result)
+    if not 1 <= len(access.blocked) <= 16 or access.drops or access.failed_items:
+        return {}
+    return {"avoid_positions": [dict(zip("xyz", p)) for p in sorted(access.blocked)],
+            "remaining_attempts": limit - used}
+
+
+def can_detour(entry: dict | None, blocked: set[tuple]) -> bool:
+    if not entry or entry.get("name") != "gather_resource" or not blocked:
+        return False
+    progress = value(entry)
+    return (progress.state == "partial" and progress.arguments["explore"]
+            and blocked <= {key(p) for p in progress.data.get("avoid_positions", [])})
+
+
 def capture(result: dict, arguments: dict, previous: WorkProgress | None = None) -> dict | None:
     """Project trusted Skill receipts; missing evidence retains an inspection gate."""
     try:
@@ -177,13 +304,16 @@ def capture(result: dict, arguments: dict, previous: WorkProgress | None = None)
         if skill == "gather_resource":
             args["resource"] = item
             saved = {}
+            if not verified and previous is None:
+                saved = _optional_gather_detour(result, args, before, after, arguments.get("max_blocks", 64))
         elif skill == "chop_tree":
             args.update(root_position=details["tree"]["root"], block_name=details["tree"]["blockName"])
         else:
             if args["strategy"] != "region":
                 if verified:
                     return None  # Legacy success is preserved; no frontier continuation.
-                state, reason = "inspect", "ADJACENT_FRONTIER_NOT_RESUMABLE"
+                state = "inspect"
+                reason = "PROSPECT_ROUTE_REQUIRES_INSPECTION" if args["strategy"] == "prospect" else "ADJACENT_FRONTIER_NOT_RESUMABLE"
             args["resource"] = item
             if details.get("seed"):
                 args["seed_position"] = details["seed"]["position"]
@@ -192,7 +322,7 @@ def capture(result: dict, arguments: dict, previous: WorkProgress | None = None)
         cells = _cells(skill, details, steps, previous) if state != "inspect" else []
         contract = {"kind": "work_recovery", "version": 1, "skill": skill, "state": state, "reason": reason,
                     "item_name": item, "arguments": args, "before": before, "after": after,
-                    "data": saved if state != "inspect" and skill != "gather_resource" else {}, "cells": cells}
+                    "data": saved if state != "inspect" else {}, "cells": cells}
         return value({"work_progress": contract}).model_dump()
     except (ExecutionError, ProgressError, KeyError, StopIteration, TypeError, ValueError, AttributeError):
         return None

@@ -44,11 +44,13 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
         "furnace_add_fuel": ("smelt_item", "整体熔炼目标优先 execute_skill(skill=smelt_item)；本工具仅用于独立添加/补充指定熔炉的燃料。"),
     }
     if "mine_vein" in names:
+        replacements["inspect_prospect"] = "mine_vein"
         # 专用矿脉执行入口交给 Skill 管理统一预算，避免模型自行拆开绕过限制。
         for name in ("inspect_mining_route", "mine_route_block", "mine_vein_block"):
             replacements[name] = "mine_vein"
         preferences["mine_block"] = ("mine_vein", "矿石/矿脉采集优先 execute_skill(skill=mine_vein)；木材、沙子等使用 gather_resource。此工具仅供玩家明确指定坐标的单块操作。")
     if "chop_tree" in names:
+        preferences["inspect_tree"] = ("chop_tree", "只读树木调查。玩家要求砍树时直接调用 chop_tree，由技能选树、导航并清除低枝。")
         preferences["mine_block"] = ("chop_tree", "砍一棵树/砍掉指定树优先execute_skill(skill=chop_tree)，不要拆成逐格砍和搭柱；矿脉用mine_vein，按数量收集原木/沙子用gather_resource。本工具保留明确坐标的单块操作。")
     if "deposit_items" in names:
         preferences["transfer_item"] = ("deposit_items", "分类入库、接收玩家丢物、源箱搬运优先execute_skill(skill=deposit_items)；从登记箱子取物用withdraw_items。本工具仅用于明确指定单箱单物品转移。")
@@ -57,8 +59,20 @@ def skill_first_toolset(node_tools: list[dict], skill_definitions: list[dict]) -
         definition = deepcopy(original)
         function = definition["function"]
         name = function["name"]
+        if name == "mine_block" and "build_house" in names:
+            function.get("parameters", {}).get("properties", {}).pop("clear_snow_layer", None)
+        if name == "mine_block" and "mine_vein" in names:
+            function.get("parameters", {}).get("properties", {}).pop("canopy_exit", None)
+        if name in {"place_block", "inspect_placement"} and names.intersection({"craft_item", "smelt_item"}):
+            function.get("parameters", {}).get("properties", {}).pop("keep_exit", None)
+        if name == "clear_path" and "chop_tree" in names:
+            function.get("parameters", {}).get("properties", {}).pop("log_entity_id", None)
+        if name == "terrain_step" and "mine_vein" in names:
+            function.get("parameters", {}).get("properties", {}).pop("prospect_from", None)
         if "chop_tree" in names and name in {"goto_position", "find_interaction_positions"}:
             function.get("parameters", {}).get("properties", {}).pop("canopy_descent", None)
+        if "explore_and_find" in names and name == "goto_position":
+            function.get("parameters", {}).get("properties", {}).pop("dry_waypoint", None)
         if name in replacements:
             if name != "smelt_item":
                 continue

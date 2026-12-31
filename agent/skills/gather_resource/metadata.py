@@ -5,17 +5,18 @@ from pydantic import Field
 from ..models import SkillParameters
 
 NAME = "gather_resource"
-DESCRIPTION = "采集指定物品直到背包目标总数达标；查询真实来源、有限搜索、受控清障、接近、挖掘、拾取并验证。小麦种子默认打草，概率掉落时默认最多尝试64株。"
+DESCRIPTION = "采集至背包目标总数，查询真实来源、搜索、接近、挖掘、拾取并验证。小麦种子默认打草，概率掉落时默认最多尝试64株。玩家允许换地方找草时首次调用就传 explore=true，技能会自行换路点。"
 PRECONDITIONS = ("bot_ready", "inventory_available", "runtime_resource_resolved", "mining_source_available")
 SUCCESS_CRITERIA = ("inventory_target_reached", "same_dimension")
 REQUIRED_TOOLS = ("resolve_resource", "inspect_mining_sources", "find_block", "find_interaction_positions",
                   "goto_position", "get_movement_task", "inspect_block", "clear_path", "mine_block",
-                  "collect_item", "nearby_entities")
+                  "collect_item", "nearby_entities", "inspect_scout_route")
 
 Query = Field(min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")
 
 
 class GatherParameters(SkillParameters):
+    explore: bool = Field(default=False, description="“附近没有就去找、自己换地方找草”用 true，最多换 16 个路点。仅在附近或限制移动时用 false。矿物探采用 mine_vein 的 prospect。")
     resource: str = Query
     count: int = Field(ge=1, le=256, description="背包中的目标总数，先扣除已有数量；不是额外采集数量。")
     block_name: str | None = Field(default=None, min_length=1, max_length=64, pattern=r"^[^\x00-\x1f\x7f]+$")

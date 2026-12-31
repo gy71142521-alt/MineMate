@@ -28,7 +28,7 @@ function fixture() {
   };
   const ctx = { bot, step: async f => f(), check() {}, pause: async () => {} };
   const inspect = (args = {}) => tools.inspect_house_site.execute(ctx, args);
-  const build = placed => tools.build_house_batch.execute(ctx, { center, block_name: stack.name, placed });
+  const build = (placed, size) => tools.build_house_batch.execute(ctx, { center, block_name: stack.name, placed, size });
   return { ctx, bot, center, stack, world, inspect, build };
 }
 
@@ -57,6 +57,39 @@ test('小屋逐批使用真实放置检查，55块完整围墙和屋顶，北门
   assert.equal(inspect(args).complete, false);
 });
 
+test('未指定材料可以用采矿得到的砂岩建房，不能使用会下落的沙子', async () => {
+  for (const name of ['sandstone', 'red_sandstone']) {
+    const f = fixture();
+    f.stack.name = name;
+    f.stack.count = 38;
+    assert.equal(f.inspect({ size: 3 }).block_name, name);
+    for (let i = 0; i < 23; i += 8) await f.build(i, 3);
+    assert.equal(f.stack.count, 15);
+    assert.ok(f.inspect({ center: f.center, size: 3, block_name: name, placed: 23 }).complete);
+    assert.throws(() => f.inspect({ block_name: name.replace('stone', '') }), { code: 'UNSUPPORTED_MATERIAL' });
+  }
+});
+
+test('3×3 紧凑屋需要23块，保留北门与两格净空，屋顶全封闭', async () => {
+  const f = fixture();
+  f.stack.count = 23;
+  assert.equal(f.inspect({ size: 3 }).required, 23);
+  for (let placed = 0; placed < 23; placed += 8) {
+    const r = await f.build(placed, 3);
+    assert.equal(r.placed, Math.min(placed + 8, 23));
+  }
+  assert.equal(f.stack.count, 0);
+  assert.equal(f.world.size, 23);
+  for (let y = 0; y < 2; y++) for (const z of [-1, 0]) {
+    assert.equal(f.bot.blockAt(f.center.offset(0, y, z)).name, 'air');
+  }
+  for (let x = -1; x <= 1; x++) for (let z = -1; z <= 1; z++) {
+    assert.equal(f.bot.blockAt(f.center.offset(x, 2, z)).name, 'oak_planks');
+  }
+  assert.equal(f.inspect({ center: f.center, block_name: f.stack.name, size: 3, placed: 23 }).complete, true);
+  assert.equal(f.inspect({ center: f.center, block_name: f.stack.name, placed: 23 }).complete, false);
+});
+
 test('不足、碰撞、外部补放或不在中心均不放，禁止覆盖与跳过进度', async () => {
   const f = fixture();
   f.stack.count = 54;
@@ -76,6 +109,20 @@ test('不足、碰撞、外部补放或不在中心均不放，禁止覆盖与�
   assert.throws(() => f.inspect({ block_name: 'tnt' }), { code: 'UNSUPPORTED_MATERIAL' });
   f.bot.blockAt = () => null;
   assert.throws(() => f.inspect(), { code: 'NO_HOUSE_SITE' });
+});
+
+test('雪地选址只列无碰撞单层雪，厚雪与细雪始终拒绝', () => {
+  const f = fixture();
+  const point = f.center.offset(1, 0, 0);
+  const base = f.bot.blockAt;
+  let cover = { name: 'snow', shapes: [] };
+  f.bot.blockAt = p => p.equals(point) ? cover : base(p);
+  const inspect = () => f.inspect({ center: f.center, size: 3 });
+  assert.deepEqual(inspect().grass, [{ x: point.x, y: point.y, z: point.z, plant: 'snow' }]);
+  cover = { name: 'snow', shapes: [[0, 0, 0, 1, 0.125, 1]] };
+  assert.equal(inspect().valid, false);
+  cover = { name: 'powder_snow', shapes: [] };
+  assert.equal(inspect().valid, false);
 });
 
 test('只读选址可跨一级地形，不把小麦、液体和未加载格当成可清理的草', () => {

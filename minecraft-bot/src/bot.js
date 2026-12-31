@@ -42,6 +42,7 @@ function startBot(config, { createBot = mineflayer.createBot, createMovement = c
   const options = {
     host: config.host,
     port: config.port,
+    ...(config.keepAliveTimeout != null ? { checkTimeoutInterval: config.keepAliveTimeout } : {}),
     ...createAuthOptions(config, logger),
     // 由应用处理错误，避免底层默认日志输出完整认证对象。
     hideErrors: true

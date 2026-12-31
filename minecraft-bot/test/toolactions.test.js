@@ -309,6 +309,21 @@ test('拾取转向期间自动入包仍能核验；掉落物移动后重新朝�
   } finally { clearTimeout(moveTimer); clearTimeout(pickupTimer); }
 });
 
+test('同一粒种子落地时漂移不到 0.75 格但跨格，更新一次拾取目标', async () => {
+  const f = fixture(), goals = [];
+  const drop = { id: 2, isValid: true, position: new Vec3(1.31, 64.36, 0.27), getDroppedItem: () => ({ name: 'wheat_seeds' }) };
+  f.bot.entities[2] = drop;
+  f.bot.pathfinder.setGoal = goal => {
+    f.bot.pathfinder.goal = goal;
+    if (goal) goals.push(goal.x);
+    if (goal?.x === 1) drop.position = new Vec3(0.76, 64, 0.43);
+    if (goal?.x === 0) f.addItem('wheat_seeds');
+  };
+  const result = await f.run('collect_item', { item_name: 'wheat_seeds', entity_id: 2 });
+  assert.deepEqual(goals, [1, 0]);
+  assert.equal(result.data.collected, 1);
+});
+
 test('拾取静止的非整数坐标实体不会因GoalNear取整不断重规划', async () => {
   const f = fixture(), goals = [];
   f.bot.entities[2] = { id: 2, isValid: true, position: new Vec3(1.9, 64, 0.9), getDroppedItem: () => ({ name: 'stone' }) };
@@ -518,6 +533,56 @@ test('工作台打开验证类型并关闭，错误及取消后迟到窗口也�
   f.tools.cancel('Steve'); assert.equal((await pending).error.code, 'CANCELLED');
   release(); await new Promise(setImmediate); assert.equal(closed(), 3); assert.equal(f.bot.currentWindow, null);
 });
+test('背包合成只归还数量守恒的光标原料，不动无关物品，不重复合成', async () => {
+  for (const scenario of ['confirmed', 'mismatch', 'unrelated', 'full', 'lost']) {
+    const f = fixture(), log = f.addItem('oak_log', 3), output = f.addItem('oak_planks', 0);
+    const win = f.bot.inventory;
+    Object.assign(win, { inventoryStart: 9, inventoryEnd: 45, slots: [], firstEmptySlotRange: () => scenario === 'full' ? null : 12 });
+    let clicks = 0, crafts = 0, syncs = 0;
+    f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 }, delta: [{ id: log.type, count: -1 }] }];
+    f.bot.craft = async () => { crafts++; output.count += 4; log.count = 0; };
+    f.bot._syncWindow = async () => {
+      if (++syncs === 1) win.selectedItem = { ...(scenario === 'unrelated' ? output : log), count: scenario === 'mismatch' ? 1 : 2 };
+      else if (scenario === 'lost') log.count = 0;
+    };
+    f.bot.clickWindow = async (slot, button, mode) => {
+      assert.deepEqual([slot, button, mode], [12, 0, 0]);
+      clicks++;
+      log.count = win.selectedItem.count;
+      win.slots[slot] = log;
+      win.selectedItem = null;
+    };
+    const r = await f.run('craft_item', { item_name: 'oak_planks', count: 4 });
+    assert.equal(r.data?.status, scenario === 'confirmed' ? 'completed' : 'uncertain', JSON.stringify(r));
+    assert.equal(clicks, ['confirmed', 'lost'].includes(scenario) ? 1 : 0);
+    assert.equal(crafts, 1);
+  }
+});
+
+test('工作台切回背包先校准窗口，在同步后归还光标上的成品并查验材料', async () => {
+  const f = fixture(), log = f.addItem('oak_log', 1), product = f.addItem('oak_planks', 0);
+  const win = f.bot.inventory;
+  const sequence = [];
+  f.bot.supportFeature = key => key === 'stateIdUsed';
+  Object.assign(win, { inventoryStart: 9, inventoryEnd: 45, slots: [], firstEmptySlotRange: () => 10 });
+  f.bot.recipesAll = f.bot.recipesFor = () => [{ result: { count: 4 },
+    delta: [{ id: log.type, count: -1 }, { id: product.type, count: 4 }] }];
+  f.bot.craft = async () => { sequence.push('craft'); log.count = 0; };
+  f.bot._syncWindow = async () => {
+    sequence.push('sync');
+    if (sequence.length === 3) win.selectedItem = { ...product, count: 4 };
+  };
+  f.bot.clickWindow = async slot => {
+    sequence.push(slot);
+    product.count = win.selectedItem.count;
+    win.slots[slot] = product;
+    win.selectedItem = null;
+  };
+  const r = await f.run('craft_item', { item_name: 'oak_planks', count: 4 });
+  assert.equal(r.data?.status, 'completed', JSON.stringify(r));
+  assert.deepEqual(sequence, ['sync', 'craft', 'sync', 10, 'sync']);
+});
+
 test('背包合成等待服务端同步，第一轮产出不符不能继续提交第二轮', async () => {
   const f = fixture(), item = f.addItem('stick', 0);
   const actions = [];

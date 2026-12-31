@@ -1,5 +1,6 @@
 const { Vec3 } = require('vec3');
 const { ensure, ToolError, state } = require('../common');
+const { dryStand } = require('./routes');
 
 // 只为工具调用等待现有移动控制器的真实结果，不创建第二个寻路目标。
 async function navigate(ctx, args) {
@@ -28,6 +29,10 @@ async function navigate(ctx, args) {
     ctx.check();
     // arrival_range=0 表示必须站进指定脚部方块。若那里或头部被实心方块占用，
     // 继续交给寻路器只会得到笼统的 NAVIGATION_FAILED，模型还可能反复重试。
+    if (args.dry_waypoint) {
+      ensure(args.arrival_range === 0 && dryStand(bot, new Vec3(args.x, args.y, args.z).floored()),
+        'UNSAFE_WAYPOINT', '探索路点没有干燥的落脚空间，跳过此处。');
+    }
     if ((args.arrival_range ?? 2) === 0) {
       const feet = bot.blockAt(new Vec3(args.x, args.y, args.z));
       const head = bot.blockAt(new Vec3(args.x, args.y + 1, args.z));
@@ -37,13 +42,22 @@ async function navigate(ctx, args) {
     started = args.arrival_range === undefined && !args.canopy_descent
       ? movement.goTo(username, args.x, args.y, args.z)
       : movement.goTo(username, args.x, args.y, args.z, { arrivalRange: args.arrival_range,
+          ...(args.dry_waypoint ? { dryWaypoint: true } : {}),
           ...(args.canopy_descent ? { canopyDescent: true } : {}) });
     ensure(started?.ok, 'MOVEMENT_REJECTED', started?.message ?? '移动被拒绝。');
     taskId = Number.isSafeInteger(started.taskId) ? started.taskId : null;
     if (!canWait || taskId === null) return state('pending', { movement: started });
     if (earlyResult) onResult(earlyResult);
     timer = setTimeout(() => resolveWait(state('pending', { movement: started, note: '有限等待结束，导航尚未确认到达，后续动作未执行。' })), waitMs);
-    return await ctx.step(() => completed);
+    const result = await ctx.step(() => completed);
+    if (args.arrival_range === 0 && result.status === 'completed' && bot.entity.onGround === false) {
+      // GoalBlock 在下坡尚未落地时也可能发出 arrived；让重力完成这一格，再交给交互。
+      for (let i = 0; i < 12 && !bot.entity.onGround; i++) await ctx.pause(50);
+      const actual = bot.entity.position.floored();
+      ensure(bot.entity.onGround && ['x', 'y', 'z'].every(k => actual[k] === Math.floor(args[k])),
+        'NAVIGATION_FAILED', '未在目标格站稳。');
+    }
+    return result;
   } finally {
     clearTimeout(timer);
     if (canWait) movement.removeListener('result', onResult);

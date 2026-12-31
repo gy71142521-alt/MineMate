@@ -7,6 +7,7 @@ from ..base import Skill
 from ..explore_and_find import distance, player, position
 from ..models import SkillCheck, SkillVerification
 from ..runtime import SkillRuntime
+from ..scouting import MAX_WAYPOINTS, scout
 from . import metadata
 from .metadata import GatherParameters
 
@@ -39,6 +40,7 @@ class _Gather:
         self.serial = 0
         self.attempted: set[tuple] = set()
         self.unreachable: set[tuple] = set()
+        self.avoid: list[tuple] = []
         self.data = {"stage": "resolving", "query": parameters.resource, "item_name": None,
                      "count_mode": "total", "requested_total": parameters.count, "initial_count": None,
                      "current_count": None, "collected": 0, "remaining": parameters.count,
@@ -83,6 +85,9 @@ class _Gather:
             raise ExecutionError("INVALID_RESOURCE_RESULT")
         return candidates[0]["name"]
 
+    def excluded(self, point: dict) -> bool:
+        return any(math.dist(tuple(point[k] for k in "xyz"), old) <= 3 for old in self.avoid)
+
     async def find(self) -> list[dict]:
         own, _ = player(await self.snapshot())
         # 采集成功并移动到新位置后，下一轮以当前位置重新划定有限搜索范围；
@@ -96,7 +101,7 @@ class _Gather:
             for entry in result.get("blocks", []):
                 point = position(entry.get("position"))
                 key = tuple(point[a] for a in ("x", "y", "z"))
-                if entry.get("name") != source or key in self.attempted:
+                if entry.get("name") != source or key in self.attempted or self.excluded(point):
                     continue
                 exposed = entry.get("visible") is True and entry.get("diggable") is True
                 if not exposed and any(math.dist(key, old) <= 2 for old in self.unreachable):
@@ -146,7 +151,7 @@ class _Gather:
         for candidate in candidates[:3]:
             point = position(candidate["position"])
             goal = {a: math.floor(point[a]) for a in ("x", "y", "z")}
-            if distance(goal, self.data["search_center"]) > self.p.search_radius:
+            if self.excluded(goal) or distance(goal, self.data["search_center"]) > self.p.search_radius:
                 continue
             try:
                 await self.call("goto_position", {**goal, "wait_seconds": 3, "arrival_range": 0})
@@ -261,23 +266,39 @@ class _Gather:
             self.data["tool_name"] = await self.resolve(self.p.tool_name, "item")
         optional = {s["name"] for s in sources["sources"][:4] if s.get("optionalDrop") is True}
         limit = 64 if optional and "max_blocks" not in self.p.model_fields_set else self.p.max_blocks
+        saved = (self.runtime.continuation() or {}).get("data", {})
+        if saved.get("avoid_positions"):
+            if not optional or optional != set(self.data["sources"]):
+                raise ExecutionError("MINING_SOURCE_MISMATCH")
+            self.avoid = [tuple(p[k] for k in "xyz") for p in saved["avoid_positions"]]
+            limit = saved["remaining_attempts"]
         self.data["attempt_limit"] = limit
         targets = []
-        for _ in range(limit):
+        # 换视野不消耗可尝试的方块数量，工具调用和路点预算仍然独立有界。
+        for _ in range(limit + (MAX_WAYPOINTS if optional and self.p.explore else 0)):
+            if self.data["attempt_count"] >= limit:
+                break
             if await self.update_count() >= self.p.count:
                 self.progress("verifying")
                 return self.data
+            if targets:
+                # 只复用概率来源的坐标。换站后就近选下一株，仍由 approach
+                # 复查名称、视线、可挖性和距离，超出交互范围要重新搜索。
+                own, _ = player(await self.snapshot())
+                targets = [t for t in targets
+                           if distance(own, t["position"]) <= min(4.5, self.p.search_radius)]
+                targets.sort(key=lambda t: distance(own, t["position"]))
             if not targets:
                 targets = await self.find()
+            if not targets and optional and self.p.explore and len(self.data.get("waypoints", [])) < MAX_WAYPOINTS:
+                await scout(self, self.data["origin"], block=sorted(optional)[0],
+                            attempted=self.attempted, excluded=self.excluded)
+                continue
             if not targets:
                 break
             target = targets.pop(0)
             point, name = target["position"], target["name"]
-            # 只缓存同一站位附近的草，接近/挖掘时仍复查位置与名称。
-            if name not in optional or not target["exposed"]:
-                targets = []
-            else:
-                targets = [t for t in targets if t["exposed"] and t["name"] in optional]
+            targets = [t for t in targets if t["name"] in optional] if name in optional else []
             self.attempted.add(tuple(point[a] for a in ("x", "y", "z")))
             entry = {"position": point, "block_name": name, "status": "running", "error": None}
             self.data["attempt_count"] += 1
@@ -331,7 +352,6 @@ class _Gather:
                 entry.update(status="no_drop_observed")
                 self.progress("no_drop_observed")
                 continue
-            targets = []
             entry.update(status="collected", inventory_after=self.data["current_count"])
             self.progress("collected")
         if await self.update_count() < self.p.count:

@@ -10,6 +10,7 @@ import asyncio
 import copy
 import json
 import logging
+import math
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -33,7 +34,7 @@ from ..tool_loop import (
     parse_arguments,
 )
 from .models import FinishArgs, PlanDecision, UpdatePlanArgs, plan_validation_errors
-from .checks import Access, Evidence, point, record_step
+from .checks import Access, Evidence, inventory_matches, point, record_step
 from .context import ActiveContext
 from .checkpoints import capture_inventory_step, recheck_inventory_steps
 from .progress import RuntimeProgress
@@ -61,6 +62,29 @@ from skills.runtime import SkillSubmissionRejected
 
 logger = logging.getLogger("minemate.orchestration")
 _RESUME_MESSAGE = re.compile(r"^(?:继续|继续任务|接着做|接着继续|恢复任务|恢复执行|继续刚才的任务)$")
+
+
+def prospect_return_note(result: dict, plan: PlanDecision | None) -> str | None:
+    """仅提示本次探采的实际回程，不代替 finish_task 对整轮目标的复核。"""
+    envelope = result.get("data") or {}
+    details = envelope.get("data") or {}
+    verification = envelope.get("verification") or {}
+    if (result.get("success") is not True or envelope.get("status") != "completed"
+            or envelope.get("skill") != "mine_vein" or details.get("strategy") != "prospect"
+            or details.get("returned") is not True or not details.get("last_entrance")
+            or verification.get("verified") is not True):
+        return None
+    for check in verification.get("checks") or []:
+        if not isinstance(check, dict) or check.get("criterion") != "mining_scope_verified" or check.get("passed") is not True:
+            continue
+        actual = check.get("observed")
+        if not isinstance(actual, dict) or actual.get("returned") is not True or actual.get("feet") != details["last_entrance"]:
+            continue
+        note = "本次探采已核验入包和返回地面入口。无需再检查头顶、附近方块或猜更高的坐标。"
+        if plan and plan.steps and all(s.status == "done" for s in plan.steps):
+            return note + "原计划步骤均已完成。如果玩家没有额外要求，下一次单独调用 finish_task 汇报数量和回程。"
+        return note + "继续其余目标，若已全部完成则单独调用 finish_task。"
+    return None
 
 
 def skill_observation(result: dict) -> dict:
@@ -123,6 +147,7 @@ class RuntimeState:
     navigation_failures: int = 0
     navigation_nudged: bool = False
     navigation_nudge_pending: bool = False
+    relocation_checked: bool = False
     error_counts: dict[tuple[str, str, str], int] = field(default_factory=dict)
     error_nudged: bool = False
     error_nudge_pending: bool = False
@@ -448,6 +473,16 @@ class AgentRuntime:
                 if decision.outcome.model_fields_set:
                     messages.append({"role": "user", "content": "[终态核验条件] " + decision.outcome.model_dump_json()})
                 tools = planner_tools + [FINISH_TOOL, UPDATE_PLAN_TOOL]
+                # 采矿技能已负责探路、挖掘、拾取和回程。旧对话中可能保留逐格
+                # 开路调用，执行侧也要拦截，防止一次受阻后改为垂直向下挖。
+                if ("mine_vein" in state.skill_names and decision.outcome.kind == "inventory"
+                        and (decision.outcome.required_skill == "mine_vein"
+                             or any(s.skill == "mine_vein" for s in decision.steps))
+                        and not re.search(r"逐格|单步|一格一格|开路|区域挖|挖空|指定坐标|terrain_step|excavate_region_batch",
+                                          state.goal_text, re.I)):
+                    internal = {"terrain_step", "excavate_region_batch"}
+                    tools = [t for t in tools if t["function"]["name"] not in internal]
+                    state.preferred_skills.update({name: "mine_vein" for name in internal if name in catalog})
                 # Apply coordinate/registration guards to the original intent,
                 # not the literal continuation word, when resuming.
                 execution_request = request.model_copy(update={"message": state.goal_text}) if checkpoint else request
@@ -643,6 +678,8 @@ class AgentRuntime:
             outcome_notes = []
             for call, name, arguments, fingerprint in parsed:
                 state.dispatch_call_id = call.id
+                tracked_move = name == "goto_position" or (name == "get_movement_task"
+                    and state.pending_task is not None and arguments.get("task_id") == state.pending_task)
                 result = await self._execute_one(
                     request, state, name, arguments, fingerprint, generation)
                 state.dispatch_call_id = None
@@ -650,6 +687,8 @@ class AgentRuntime:
                 if catalog[name].get("mutates", True):
                     state.access.inspected.clear()
                 state.evidence.observe(name, result, catalog[name].get("mutates", True))
+                if tracked_move and await self._new_search_area(state, result):
+                    outcome_notes.append("已到新的搜索区域。只核实了位移，未确认新物品，按原目标重新找资源。")
                 await self._record_tool_result(memory_turn, call.id, name, result)
                 messages.append({
                     "role": "tool", "tool_call_id": call.id,
@@ -677,6 +716,36 @@ class AgentRuntime:
             if any(count >= 5 for count in state.tool_failures.values()):
                 return await self._fallback(request, state, memory_turn, "tool_failure_limit")
         return await self._fallback(request, state, memory_turn, "step_limit")
+
+    async def _new_search_area(self, state: RuntimeState, result: dict) -> bool:
+        """在原预算内只复核一次长距离换区。普通移动不算库存进展。"""
+        evidence = state.evidence
+        data = result.get("data") or {}
+        if (state.relocation_checked or evidence.idle < 6 or not evidence.goal.verify_inventory
+                or result.get("success") is not True or data.get("status") != "completed"
+                or (data.get("movement") or {}).get("status") != "arrived"):
+            return False
+        state.relocation_checked = True
+        try:
+            current = await self.client.request("GET", "/api/world")
+        except LLMError:
+            return False
+        positions = []
+        for world in (evidence.initial, current):
+            if not isinstance(world, dict) or (world.get("availability") or {}).get("player") != "available":
+                return False
+            player = world.get("player") or {}
+            p = player.get("position") or {}
+            if (not player.get("dimension") or player.get("alive") is False
+                    or not isinstance(p, dict)
+                    or any(type(p.get(a)) not in (float, int) or not math.isfinite(p[a]) for a in ("x", "z"))):
+                return False
+            positions.append((p["x"], p["z"]))
+        if (evidence.initial["player"]["dimension"] != current["player"]["dimension"]
+                or math.dist(*positions) < 16):
+            return False
+        evidence.idle = 0
+        return True
 
     async def _finalize_budget(self, request: MessageRequest, state: RuntimeState,
                                messages: list[dict], context: ActiveContext,
@@ -835,6 +904,16 @@ class AgentRuntime:
         state.tool_calls += 1
         if state.bot_unavailable and name in state.mutating_tools:
             return self._failure(name, "BOT_NOT_READY", "当前任务已确认Bot未连接，未执行后续游戏修改；请结束本轮并等待重新连接后再试。")
+        if name == "drop_item" and not arguments.get("if_full_for"):
+            goal = state.evidence.goal
+            # 成品是本轮要求留包验收的物品时，不能只因“帮我做”就把它抛出。
+            # 明确交付、普通丢弃及满包处理仍走原工具与回执核验。
+            if ((goal.required_skill == "craft_item" or "craft_item" in state.evidence.verified_skills)
+                    and any(c.item == arguments.get("item_name") for c in goal.verify_inventory)
+                    and not re.search(r"给|递|交付|交到|丢|扔|抛|送|投掷|拿来|拿过来|带来|带回来|"
+                                      r"\b(?:drop|give|throw|toss|deliver|bring|hand|pass)\b",
+                                      state.goal_text or request.message, re.I)):
+                return self._failure(name, "KEEP_CRAFTED_ITEM", "当前任务要求成品留包，未抛出。请核对库存后结束，不要重试递交。")
         if name == "goto_position" and arguments.get("canopy_descent") and "chop_tree" in state.skill_names:
             return self._failure(name, "SKILL_REQUIRED", "树冠下降仅供砍树技能接近树根。")
         if name in work_recovery.WORLD_TOOLS or name == "collect_item":
@@ -1141,6 +1220,38 @@ class AgentRuntime:
                     changed = True
         return result if changed else None
 
+    async def _production_guard(self, state: RuntimeState, skill: str, args: dict) -> dict | None:
+        if skill == "build_house" and state.evidence.missing_building_harvest(state.goal_text, state.plan):
+            return self._failure("execute_skill", "HARVEST_REQUIRED",
+                                 "未开始建房。玩家和计划要求先采集材料，本任务尚无采集成功回执。"
+                                 "按原要求先完成采集，再复用已加工的建材。采集受阻时报告缺项，不能重放结果未知的动作。")
+        if skill == "craft_item":
+            return await self._check_repeat_craft(state.evidence, args)
+        return None
+
+    async def _check_repeat_craft(self, evidence: Evidence, args: dict) -> dict | None:
+        """不凭步骤序号重做成品。中间材料和未达标的分批制作仍可继续。"""
+        item = args.get("item_name")
+        goal = evidence.goal
+        if (goal.kind != "inventory" or goal.required_skill != "craft_item"
+                or not isinstance(item, str) or item not in evidence.verified_crafts):
+            return None
+        checks = [c for c in goal.verify_inventory if c.item == item]
+        if not checks:
+            return None
+        try:
+            current = await self.client.request("GET", "/api/world")
+            dimension = (evidence.initial.get("player") or {}).get("dimension")
+            if not dimension or (current.get("player") or {}).get("dimension") != dimension:
+                raise ExecutionError("DIMENSION_CHANGED")
+            if not inventory_matches(checks, evidence.initial, current):
+                return None
+        except (LLMError, ExecutionError):
+            return self._failure("execute_skill", "CRAFT_RECHECK_UNAVAILABLE",
+                                 "本轮已制作过该成品，暂时无法复核当前数量，不重复制作。")
+        return self._failure("execute_skill", "CRAFT_TARGET_MET",
+                             f"{item} 已制作且本轮背包目标仍满足，未重复制作。只做剩余目标，全部达标就单独调用 finish_task。")
+
     async def _execute_skill(self, request: MessageRequest, state: RuntimeState,
                              messages: list[dict], memory_turn: MemoryTurn | None,
                              call: ToolCall, arguments: dict) -> str | None:
@@ -1154,6 +1265,7 @@ class AgentRuntime:
             state.tool_calls += 1
         skill_name = arguments.get("skill")
         current_operation_id = None
+        duplicate_craft = False
         work_root = work_args = work_error = None
         if skill_name in work_recovery.WORK_SKILLS and not budget_exhausted:
             try:
@@ -1220,7 +1332,8 @@ class AgentRuntime:
                 "出库续做未发送：请核对原授权、已取数量及当前背包；只能取剩余量，已经取足的物品不重复取。")
         elif smelt_repeat:
             result = self._failure("execute_skill", "SMELT_LOAD_ALREADY_CONFIRMED", "原任务的该种原料已完成投料核验；不得改变数量或熔炉位置重复投料，请核对剩余目标。")
-        elif fingerprint in state.access.abandoned_skills:
+        elif (fingerprint in state.access.abandoned_skills
+              and not work_recovery.can_detour(work_root, state.access.blocked)):
             result = self._failure("execute_skill", "TARGET_ABANDONED", "这条路线已无法安全完成，换来源或结束。")
         elif fingerprint in state.uncertain:
             result = self._failure("execute_skill", "UNCONFIRMED_RESULT", "前次技能结果未知，请核对现场，不要重做。")
@@ -1238,6 +1351,14 @@ class AgentRuntime:
                 f"Skill {skill_name} 之前返回 {previous}，本轮已阻止重复执行以避免重复副作用。请先核对只读状态并向玩家报告；需要重试时开始新的指令轮次。")
         elif self.skill_manager is None:
             result = self._failure("execute_skill", "SKILLS_NOT_CONFIGURED", "Skill 系统尚未就绪。")
+        elif (isinstance(arguments.get("arguments"), dict)
+              and (refusal := await self._production_guard(state, skill_name, arguments["arguments"]))):
+            result = refusal
+            duplicate_craft = refusal["error"]["code"] == "CRAFT_TARGET_MET"
+            guard = begin_operation(f"guard-{uuid.uuid4().hex}", "skill", skill_name,
+                                    arguments["arguments"], call_id=call.id)
+            state.operation_ledger = upsert(state.operation_ledger, settle_operation(guard, "rejected", result))
+            await self._checkpoint(state, memory_turn)
         elif (skill_name == "register_containers"
               and (arguments.get("arguments") or {}).get("action", "scan") == "scan"
               and not self._explicit_container_registration(request.message)):
@@ -1340,7 +1461,9 @@ class AgentRuntime:
                 }
                 ledger_status = ("unknown" if unknown_effects(result) else
                                  "completed" if result.get("success") is True else "failed")
-                settled_entry = settle_operation(ledger_entry, ledger_status, result, execution_id=execution_id)
+                settled_entry = settle_operation(ledger_entry, ledger_status, result, execution_id=execution_id,
+                    building_supplies=(state.evidence.goal.required_skill == "build_house"
+                                       and not state.evidence.goal.verify_inventory))
                 if work_root is not None:
                     contract = work_recovery.capture(result, skill_args, work_recovery.value(work_root))
                     if contract is None or contract["state"] == "inspect":
@@ -1378,6 +1501,8 @@ class AgentRuntime:
                     settled_entry["evidence"]["requires_inspection"] = True
                     state.effects_unsettled = True
                 state.operation_ledger = upsert(state.operation_ledger, settled_entry)
+                if skill_name == "chop_tree" and not state.evidence.collection_required(state.goal_text):
+                    work_recovery.reconcile_log_searches(state.operation_ledger, settled_entry, state.plan)
                 if haul_root is not None and ledger_status != "unknown":
                     receipt = settled_entry.get("source_haul_receipt")
                     if receipt is not None:
@@ -1490,7 +1615,9 @@ class AgentRuntime:
                                                 settle_operation(guard, "rejected", result))
             await self._checkpoint(state, memory_turn)
         state.access.observe_skill(fingerprint, result)
-        state.evidence.observe("execute_skill", result, True)
+        # A declined duplicate is neither new evidence nor a failed game action.
+        if not duplicate_craft:
+            state.evidence.observe("execute_skill", result, True)
         await self._record_tool_result(memory_turn, call.id, "execute_skill", result)
         messages.append({"role": "assistant", "content": None, "tool_calls": payload})
         messages.append({"role": "tool", "tool_call_id": call.id,
@@ -1567,8 +1694,18 @@ class AgentRuntime:
                                         "item": details.get("item_name"), "error": (result.get("error") or {}).get("code"),
                                         "verified": (data.get("verification") or {}).get("verified") is True})
             await self._checkpoint(state, memory_turn)
+        if note := prospect_return_note(result, state.plan):
+            messages.append({"role": "user", "content": note})
         envelope = result.get("data") or {}
         details = envelope.get("data") or {}
+        goal = state.evidence.goal
+        if (skill_name == "craft_item" and result.get("success") is True
+                and envelope.get("status") == "completed" and (envelope.get("verification") or {}).get("verified") is True
+                and goal.kind == "inventory" and goal.required_skill == "craft_item"
+                and all(c.item in state.evidence.verified_crafts for c in goal.verify_inventory)
+                and state.evidence.check(state.goal_text, envelope["verification"].get("after")) is None):
+            messages.append({"role": "user", "content": "本轮所有成品均已制作并核对背包数量。计划中未标记的步骤不代表缺货，"
+                             "不要重复合成。若无其他要求，下一次单独调用 finish_task 汇报。"})
         if (arguments.get("skill") in {"craft_item", "smelt_item"}
                 and envelope.get("status") == "failed" and details.get("awaiting_player") is True):
             missing = details.get("missing_items") or []
@@ -1689,6 +1826,16 @@ class AgentRuntime:
                     canonical = progress.item_name
                 if canonical == progress.item_name:
                     if skill != progress.skill:
+                        # 已核验的开荒砍树和后续按量补材料是两个独立目标。
+                        # 原树进度保留；不能借此解锁固定树根、未完成任务或清障。
+                        if (skill == "gather_resource" and progress.skill == "chop_tree"
+                                and progress.state == "completed" and entry.get("status") == "completed"
+                                and (entry.get("arguments") or {}).get("explore") is True
+                                and not entry["arguments"].get("root_position")
+                                and state.evidence.goal.required_skill in {"craft_item", "build_house"}
+                                and args["allow_clearing"] is False and not args["explore"]
+                                and not args.get("block_name")):
+                            continue
                         raise ProgressError("WORK_USE_ORIGINAL_SKILL")
                     explicit = args.get("seed_position")
                     if explicit and explicit != progress.arguments.get("seed_position") and progress.state == "completed":
@@ -1992,7 +2139,7 @@ class AgentRuntime:
                         else evidence.check(state.goal_text, final))
             if rejected:
                 logger.warning("[Runtime] GOAL_NOT_VERIFIED steps=%d reason=%s", state.llm_steps, rejected)
-                finish = FinishArgs(status="partial", summary="还没确认完成。" + rejected,
+                finish = FinishArgs(status="partial", summary=evidence.partial_summary(rejected),
                                     reason="verification_failed")
             elif evidence.removal_only and not evidence.goal.verify_inventory:
                 state.last_text = None

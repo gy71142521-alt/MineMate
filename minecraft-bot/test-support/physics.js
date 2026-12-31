@@ -5,7 +5,7 @@ const { createToolSystem } = require('../src/tools');
 const { createMovementController } = require('../src/tools/movement');
 
 // 使用真实方块、世界、pathfinder和物理模拟；服务器挖掘/放置回执用受控世界更新替代。
-function fixture(t, { ownerUsername = '', origin = new Vec3(0.5, 64, 0.5), perceptionFactory } = {}) {
+function fixture(t, { ownerUsername = '', origin = new Vec3(0.5, 64, 0.5), perceptionFactory, setupMovement } = {}) {
   const bot = new EventEmitter();
   bot.version = '1.21.4'; bot.registry = require('prismarine-registry')(bot.version);
   const World = require('prismarine-world')(bot.registry), Chunk = require('prismarine-chunk')(bot.registry);
@@ -54,6 +54,7 @@ function fixture(t, { ownerUsername = '', origin = new Vec3(0.5, 64, 0.5), perce
   const world = { getBlock: p => bot.blockAt(p) };
   bot.physics = Physics(require('minecraft-data')(bot.version), world);
   const movement = createMovementController(bot, { ownerUsername, logger: { log() {}, error() {} } });
+  setupMovement?.(movement);
   const perception = perceptionFactory?.(bot, movement);
   const tools = createToolSystem(bot, { movement, perception, ownerUsername, logger: { log() {}, error() {} } });
   tools.guardMovement(); bot.emit('spawn');

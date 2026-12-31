@@ -2,9 +2,10 @@ const { object, position, number, describe } = require('../schema');
 const { ensure, vector, distance, plainPosition, state } = require('../common');
 const { goals: { GoalBlock } } = require('mineflayer-pathfinder');
 const { createSafeMovements } = require('./index');
+const { soft, thinSnow } = require('./routes');
 
 const hazard = /lava|water|fire|cactus|magma|campfire|berry_bush|powder_snow|portal/;
-const air = (block) => block && ['air', 'cave_air', 'void_air'].includes(block.name);
+const open = block => block && (block.name === 'void_air' || soft.test(block.name));
 
 // 有界地形/射线查询，不临时移动实体、不转头、不设置路径。候选站位不等于可达路径。
 module.exports = function registerStanding(registry) {
@@ -33,7 +34,7 @@ module.exports = function registerStanding(registry) {
         if (p.y <= minY || p.y + 1 >= maxY || Math.abs(p.x) > 29999984 || Math.abs(p.z) > 29999984) continue;
         if (p.x === origin.x && p.z === origin.z && p.y - 1 === origin.y) continue;
         const feet = bot.blockAt(p), head = bot.blockAt(p.offset(0, 1, 0)), floor = bot.blockAt(p.offset(0, -1, 0));
-        if (!air(feet) || !air(head) || !floor || floor.boundingBox !== 'block' || hazard.test(floor.name)) continue;
+        if (!(open(feet) || thinSnow(feet)) || !open(head) || !floor || floor.boundingBox !== 'block' || hazard.test(floor.name)) continue;
         // 全方块支撑保守处理，不把半砖/栅栏等部分碰撞形状当作完整平台。
         if (!floor.shapes?.some((shape) => shape.length === 6 && shape.every((v, i) => v === (i < 3 ? 0 : 1)))) continue;
         const standing = p.offset(0.5, 0, 0.5), eye = standing.offset(0, 1.62, 0), reach = distance(eye, center);

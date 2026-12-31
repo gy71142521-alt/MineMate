@@ -26,7 +26,9 @@ class TreeNode(GatheringNode):
         self.blocks = copy.deepcopy(self.trunk)
         self.scaffolds = []
         self.auto_pickup = True
+        self.log_in_leaves = False
         self.tree_error = None
+        self.crown = None
         self.changed_scaffold = self.changed_ground = self.missing_drop = self.uncertain_up = False
         self.up_calls = 0
 
@@ -47,6 +49,9 @@ class TreeNode(GatheringNode):
             else:
                 self.pending_drop += 1
 
+        if name == "inspect_scout_route" and self.tree_error == "TREE_NOT_FOUND":
+            self.tree_error = None
+            data["waypoint"] = {"x": 1, "y": 64, "z": 0}
         if name == "inspect_tree":
             ground = {"name": "dirt", "position": {**self.root, "y": 63}}
             if "height" in args:
@@ -59,6 +64,9 @@ class TreeNode(GatheringNode):
                 data.update(root=self.root, blockName="oak_log", itemName="oak_log", height=len(self.trunk),
                     trunk=copy.deepcopy(self.trunk), bounds={"min": self.root, "max": self.trunk[-1]["position"]},
                     ground=ground, complete=True, shape="single_column")
+                if self.crown is not None:
+                    data.update(crown={"leaves": self.crown}, approach={
+                        **self.root, "y": self.root["y"] + len(self.trunk) + len(self.crown)})
         elif name == "excavate_region_batch":
             target = args["entry_position"]
             cells = [target, {**target, "y": target["y"] + 1}]
@@ -81,6 +89,14 @@ class TreeNode(GatheringNode):
                     self.location["y"] += 1
                     data.update(dugBlocks=[], placedBlocks=[copy.deepcopy(block)], steps=0,
                                 status="uncertain" if self.uncertain_up else "completed")
+            elif self.crown is not None:
+                p["y"] -= 1
+                b = next(cell for cell in self.crown + self.blocks if cell["position"] == p)
+                if b in self.blocks:
+                    self.blocks.remove(b)
+                    add_log()
+                self.location["y"] -= 1
+                data.update(dugBlocks=[b], placedBlocks=[])
             else:
                 p["y"] -= 1
                 block = next(e for e in self.scaffolds if e["position"] == p)
@@ -89,13 +105,20 @@ class TreeNode(GatheringNode):
                 add_log()
                 data.update(dugBlocks=[copy.deepcopy(block)], placedBlocks=[], steps=0)
         elif name == "inspect_block":
+            if self.crown is not None:
+                match = next((b for b in self.crown + self.blocks if b["position"] == args["position"]), None)
+                data["name"] = match["name"] if match else "stone" if self.changed_ground else "dirt"
             scaffold = next((e for e in self.scaffolds if e["position"] == args["position"]), None)
             if scaffold:
                 data["name"] = "chest" if self.changed_scaffold else scaffold["name"]
         elif name == "nearby_entities":
             data.update(available=True, items=[] if self.missing_drop or not self.pending_drop else [{
                 "id": 900, "itemName": "oak_log", "itemCount": self.pending_drop, "valid": True,
-                "position": {"x": 3.5, "y": 64, "z": 0.5}}])
+                "position": {"x": 3.5, "y": 68 if self.log_in_leaves else 64, "z": 0.5}}])
+        elif name == "clear_path" and self.log_in_leaves:
+            assert args.get("log_entity_id") == 900 and args["max_blocks"] == 1
+            data.update(cleared=1, clearedBlocks=[{"name": "oak_leaves", "position": {"x": 3, "y": 67, "z": 0}}])
+            self.log_in_leaves = False
         self.receipts[payload["requestId"]]["result"] = copy.deepcopy(result)
         return httpx.Response(200, json={"success": True, "data": result, "error": None})
 
@@ -136,6 +159,34 @@ class ChopTreeTests(unittest.IsolatedAsyncioTestCase):
     def names(self):
         return [n for n, _ in self.node.calls]
 
+    def on_crown(self) -> None:
+        self.node.crown = [{"name": "oak_leaves", "position": {**self.node.root, "y": 74}}]
+        self.node.location.update(x=3.5, y=75)
+
+    async def test_from_crown_checks_each_remaining_support_and_charges_leaf_only(self):
+        self.on_crown()
+        result = await self.finish({"max_clear_blocks": 1})
+        self.assertTrue(result["success"], result.get("error"))
+        self.assertEqual(result["data"]["cleared_blocks"], 1)
+        self.assertEqual(result["data"]["current_count"], 10)
+        self.assertEqual(self.node.up_calls, 0)
+        steps = [a for n, a in self.node.calls if n == "terrain_step"]
+        self.assertEqual([a["target_block"] for a in steps], ["oak_leaves"] + ["oak_log"] * 10)
+        self.assertTrue(all(a["direction"] == "down" and a["max_clear_blocks"] == 0 for a in steps))
+
+    async def test_from_crown_without_clear_budget_stops_before_removal(self):
+        self.on_crown()
+        result = await self.finish({"max_clear_blocks": 0})
+        self.assertEqual(result["error"]["code"], "TREE_CLEAR_LIMIT")
+        self.assertNotIn("terrain_step", self.names())
+
+    async def test_from_crown_checks_soil_before_last_log(self):
+        self.on_crown()
+        self.node.changed_ground = True
+        result = await self.finish()
+        self.assertEqual(result["error"]["code"], "TREE_CHANGED")
+        self.assertEqual(self.node.blocks, [self.node.trunk[0]])
+
     async def test_tall_tree_uses_own_logs_in_rounds_of_three_and_recovers_to_original_soil(self):
         result = await self.finish()
         self.assertTrue(result["success"], result)
@@ -148,6 +199,22 @@ class ChopTreeTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(directions, ["up"] * 6 + ["down"] * 6)
         self.assertTrue(all(a.get("scaffold_block") == "oak_log" for n, a in self.node.calls if n == "terrain_step" and a["direction"] == "up"))
         self.assertTrue(result["verification"]["verified"])
+
+    async def test_explicit_exploration_takes_one_waypoint_and_rechecks_tree(self):
+        self.node.tree_error = "TREE_NOT_FOUND"
+        self.node.location["x"] = -18.5
+        result = await self.finish({"explore": True})
+        self.assertTrue(result["success"], result)
+        names = self.names()
+        self.assertEqual(names[:4], ["inspect_tree", "inspect_scout_route", "goto_position", "get_movement_task"])
+        self.assertLess(names.index("inspect_tree", 4), names.index("excavate_region_batch"))
+        self.assertEqual(names.count("goto_position"), 1)
+
+    async def test_fixed_tree_cannot_be_replaced_by_exploration(self):
+        self.node.tree_error = "TREE_NOT_FOUND"
+        result = await self.finish({"explore": True, "root_position": self.node.root})
+        self.assertFalse(result["success"])
+        self.assertNotIn("goto_position", self.names())
 
     async def test_canopy_approach_navigates_and_rechecks_before_entering(self):
         self.node.location["y"] += 6
@@ -207,6 +274,17 @@ class ChopTreeTests(unittest.IsolatedAsyncioTestCase):
         result = await self.finish()
         self.assertEqual(result["error"]["code"], "LOG_PICKUP_NOT_CONFIRMED")
         self.assertNotIn("terrain_step", self.names())
+
+    async def test_logs_landing_on_leaves_recheck_before_and_after_clearing(self):
+        self.node.trunk = self.node.trunk[:4]
+        self.node.blocks = copy.deepcopy(self.node.trunk)
+        self.node.auto_pickup = False
+        self.node.log_in_leaves = True
+        result = await self.finish({"max_clear_blocks": 1})
+        self.assertTrue(result["success"], result.get("error"))
+        self.assertEqual(result["data"]["cleared_blocks"], 1)
+        calls = [s for s in self.names() if s in ("nearby_entities", "clear_path", "collect_item")]
+        self.assertEqual(calls, ["nearby_entities", "nearby_entities", "clear_path", "nearby_entities", "collect_item"])
 
     async def test_collecting_drops_can_supply_first_three_scaffolds(self):
         self.node.auto_pickup = False

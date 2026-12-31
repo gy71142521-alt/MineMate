@@ -291,7 +291,7 @@ class RegionVein(_MineVein):
             self.progress("incomplete")
             raise
 
-    async def prepare_region(self) -> dict | None:
+    async def prepare_resources(self) -> dict | None:
         world = await self.snapshot()
         self.data["origin"], self.data["dimension"] = player(world)
         self.data["search_center"] = self.data["origin"]
@@ -313,6 +313,12 @@ class RegionVein(_MineVein):
             self.fail("MINING_SOURCE_UNKNOWN" if sources.get("available") is not True else "MINING_SOURCE_MISMATCH")
         if self.p.tool_name:
             self.data["tool_name"] = await self.resolve(self.p.tool_name, "item")
+        return None
+
+    async def prepare_region(self) -> dict | None:
+        ready = await self.prepare_resources()
+        if ready is not None:
+            return ready
         region = await self.identify_region()
         self.data.update(bounds=region.get("bounds"), discovery_complete=region.get("complete") is True,
                          region_volume=region.get("volume"), identified_targets=region.get("targetCount"),

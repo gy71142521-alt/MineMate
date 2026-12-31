@@ -27,6 +27,19 @@ function fixture() {
   return { bot, tools };
 }
 
+test('台阶与楼梯按已注册方块状态区分，不假定模组物品的名称含义', async () => {
+  const { bot, tools } = fixture();
+  const registry = require('prismarine-registry')('1.21.4');
+  for (const [name, form] of [['spruce_stairs', '楼梯'], ['spruce_slab', '台阶'], ['oak_planks', undefined],
+    ['example:modded_slab', undefined]]) {
+    bot.registry.itemsByName[name] = registry.itemsByName[name] || { name };
+    bot.registry.blocksByName[name] = registry.blocksByName[name];
+    const result = await tools.execute('resolve_resource', { query: name, kind: 'item' }, 'Steve');
+    assert.equal(result.data.candidates[0].placementForm, form);
+  }
+  tools.dispose();
+});
+
 test('resolve_resource reads runtime item registry and matches canonical names', async () => {
   const { tools } = fixture();
   const result = await tools.execute('resolve_resource', { query: 'iron helmet', kind: 'item' }, 'Steve');

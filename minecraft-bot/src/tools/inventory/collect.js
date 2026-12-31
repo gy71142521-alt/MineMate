@@ -2,6 +2,20 @@ const { object, text, number, describe } = require('../schema');
 const { ensure, distance, count, state, plainPosition, ToolError } = require('../common');
 const { goals: { GoalNear } } = require('mineflayer-pathfinder');
 const { hasInventorySpace } = require('./space');
+const { dryStand, reachable } = require('../movement/routes');
+
+// 物品能钻进玩家站不下的低枝下。原目标明确无路时，检查相邻同高且
+// 足够接近掉落物的站位。不挖放，不更换实体，仍须看到实际入包。
+function pickupSide(bot, position) {
+  if (!bot.pathfinder?.getPathFromTo || Math.abs(position.y - Math.round(position.y)) > 0.05) return null;
+  const options = [];
+  for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const stand = position.floored().offset(x, 0, z);
+    if (stand.offset(0.5, 0, 0.5).distanceTo(position) <= 1.15 && dryStand(bot, stand)) options.push({ stand });
+  }
+  return reachable(bot, options)?.stand;
+}
+
 module.exports = function registerCollect(registry) {
   registry.register({ name: 'collect_item', description: '在8格内拾取真实物品实体；先重新朝向当前目标，目标移动时有界更新路径。不挖掘，必须确认背包增量。',
     parameters: object({
@@ -30,6 +44,7 @@ module.exports = function registerCollect(registry) {
       ensure(hasInventorySpace(bot, a.item_name), 'INVENTORY_FULL', '背包没有可接收物品的空间。');
       const before = count(bot, a.item_name);
       let goal, goalPosition, pathStatus;
+      let triedSide = false;
       const update = result => {
         if (goal && bot.pathfinder.goal === goal) pathStatus = result.status;
       };
@@ -67,12 +82,19 @@ module.exports = function registerCollect(registry) {
         if (delta > 0) return state('completed', { item: a.item_name, collected: delta, entityId: entity.id });
         if (!entity.isValid || bot.entities[entity.id] !== entity) return lost();
         ensure(distance(bot.entity.position, entity.position) <= (a.radius ?? 8), 'OUT_OF_RANGE', '掉落物离开本次拾取范围。');
-        if (distance(entity.position, goalPosition) > 0.75) {
+        // 落地时只漂移几厘米也可能换到相邻方块。以同一实体的两次真实
+        // 坐标比较，不能拿小数坐标和 GoalNear 内部取整后的坐标比较。
+        if (!goalPosition.floored().equals(entity.position.floored()) || distance(entity.position, goalPosition) > 0.75) {
           const movedDelta = await aimAndNavigate();
           if (movedDelta > 0) return state('completed', { item: a.item_name, collected: movedDelta, entityId: entity.id });
           if (movedDelta < 0) return lost();
         } else if (pathStatus === 'noPath' && distance(bot.entity.position, entity.position) > 1.5) {
-          unreachable('ITEM_UNREACHABLE');
+          const side = !triedSide && pickupSide(bot, entity.position);
+          if (!side) unreachable('ITEM_UNREACHABLE');
+          triedSide = true;
+          pathStatus = null;
+          goal = new GoalNear(side.x, side.y, side.z, 0.5);
+          bot.pathfinder.setGoal(goal);
         }
       }
       unreachable('ITEM_STILL_ON_GROUND');

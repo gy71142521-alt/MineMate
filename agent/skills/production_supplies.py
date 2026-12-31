@@ -79,12 +79,12 @@ class ProductionSupplies:
         foot = {a: math.floor(own[a]) for a in ("x", "y", "z")}
         for dx, dz in ((1, 0), (-1, 0), (0, 1), (0, -1), (2, 0), (-2, 0), (0, 2), (0, -2)):
             target = {**foot, "x": foot["x"] + dx, "z": foot["z"] + dz}
-            args = {"block_name": name, "position": target,
+            args = {"block_name": name, "position": target, "keep_exit": True,
                     "reference_position": {**target, "y": target["y"] - 1}, "face": "up"}
             try:
                 await call("inspect_placement", args)
             except ExecutionError as error:
-                if error.uncertain or error.code not in {"OCCUPIED", "INVALID_REFERENCE", "INTERACTIVE_REFERENCE",
+                if error.uncertain or error.code not in {"OCCUPIED", "INVALID_REFERENCE", "INTERACTIVE_REFERENCE", "LAST_EXIT",
                                                         "ENTITY_COLLISION", "OUT_OF_RANGE", "CHUNK_UNAVAILABLE"}:
                     raise
                 continue

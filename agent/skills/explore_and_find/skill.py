@@ -117,7 +117,7 @@ class _Search:
             self.progress("searching")
         return found
 
-    async def move(self, point: dict) -> bool:
+    async def move(self, point: dict, *, waypoint: bool = False) -> bool:
         own = await self.current()
         point = {a: math.floor(point[a]) for a in ("x", "y", "z")}
         leg = distance(own, point)
@@ -127,11 +127,13 @@ class _Search:
         self.data["planned_travel"] += leg
         self.progress("moving")
         try:
-            await self.call("goto_position", {**point, "wait_seconds": 0})
+            await self.call("goto_position", {**point, "wait_seconds": 0,
+                            **({"dry_waypoint": True, "arrival_range": 0} if waypoint else {})})
             return True
         except ExecutionError as error:
             # 只跳过已确认失败；超时/失联/取消/未知结果必须立即结束，不能换 ID 重发。
-            if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED"}:
+            if error.uncertain or error.code not in {"NAVIGATION_FAILED", "MOVEMENT_REJECTED", "STEP_FAILED",
+                                                     "UNSAFE_WAYPOINT"}:
                 raise
             self.data["attempts"].append({"position": point, "error": error.code})
             self.progress("navigation_failed")
@@ -230,7 +232,7 @@ class _Search:
                 waypoint = {"position": route[index - 1], "status": "running"}
                 self.data["waypoints"].append(waypoint)
                 self.progress("exploring")
-                reached = await self.move(waypoint["position"])
+                reached = await self.move(waypoint["position"], waypoint=True)
                 waypoint["status"] = "arrived" if reached else "failed"
                 # 即使导航失败也可能已移动一段距离，在实际停留位置查询。
             found = await self.find()

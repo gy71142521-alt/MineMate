@@ -44,6 +44,7 @@ class Planner:
         system_prompt = planner_system(summaries)
         attempt_messages = list(messages)
         token_budget = PLAN_INITIAL_TOKENS
+        review: PlanDecision | None = None
         for attempt in range(self.max_attempts):
             try:
                 data = await self.llm.plan(attempt_messages, summaries, system_prompt=system_prompt, max_tokens=token_budget)
@@ -54,6 +55,28 @@ class Planner:
                     raise UnavailableSkill()
                 for step in decision.steps:
                     step.status = "pending"
+                # Chat goals can ask for a workbench both as an intermediate station
+                # and as a carried item. Resolve this during planning, before accepting
+                # any terminal inventory predicate. Never relax a running task.
+                checks = decision.outcome.verify_inventory
+                if (review is None and attempt + 1 < self.max_attempts and decision.mode == "plan"
+                        and len(checks) > 1 and any(c.item == "crafting_table" for c in checks)):
+                    review = decision
+                    logger.info("[Planner] 复核工作台的最终位置 attempt=%d", attempt + 1)
+                    attempt_messages = [*messages, {"role": "assistant", "content": review.model_dump_json(exclude_none=True)},
+                                        {"role": "system", "content": (
+                        "上一方案把工作台和成品同时列入了最终背包验收。请根据玩家原话重新输出完整计划。"
+                        "工作台若用于接下来的加工，制作时在该步骤核验新增，放下后在现场核验，"
+                        "从 outcome.verify_inventory 排除已放置的工作台。"
+                        "若玩家要求最终背包中也有工作台，保留该项。"
+                        "原样保留其他成品的 item、count、mode 以及 required_skill 和 dimension，原来省略的仍省略。"
+                    )}]
+                    continue
+                if review is not None:
+                    if (decision.mode != "plan" or decision.outcome.required_skill != review.outcome.required_skill
+                            or decision.outcome.dimension != review.outcome.dimension
+                            or any(c not in checks for c in review.outcome.verify_inventory if c.item != "crafting_table")):
+                        return review
                 logger.info("[Planner] mode=%s steps=%d attempt=%d",
                             decision.mode, len(decision.steps), attempt + 1)
                 return decision
@@ -75,5 +98,8 @@ class Planner:
                     "上一轮规划未通过校验，请重新生成完整且简短的JSON；不要解释，不要工具调用。"
                     "仅使用规定的字段，direct不得有步骤，plan必须有goal和完整steps。诊断："
                     + json.dumps(feedback, ensure_ascii=False)}]
+        if review is not None:
+            logger.warning("[Planner] 工作台位置复核未通过，保留原计划全部验收条件。")
+            return review
         logger.warning("[Planner] 规划失败，回退直接执行。")
         return PlanDecision(mode="direct", reason="planner_fallback")

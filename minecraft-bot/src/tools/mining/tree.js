@@ -1,11 +1,65 @@
 // 树干只读识别；所有挖掘/移动仍由现有工具执行，不复制物理控制逻辑。
 const { object, text, number, position, describe } = require('../schema');
 const { ensure, vector, plainPosition, distance, state, ToolError } = require('../common');
+const { reachable, dryStand, soft } = require('../movement/routes');
 const LOG = /^(?!stripped_).+_log$/;
 const ANY_LOG = /_log$/;
 const SOIL = /^(?:dirt|grass_block|coarse_dirt|rooted_dirt|podzol|mycelium|mud|moss_block|dirt_path)$/;
 const AIR = new Set(['air', 'cave_air', 'void_air']);
 const key = p => `${p.x},${p.y},${p.z}`;
+
+function isTrunkBase(bot, p) {
+  const log = bot.blockAt(p)?.name;
+  return LOG.test(log) && SOIL.test(bot.blockAt(p.offset(0, -1, 0))?.name) &&
+    bot.blockAt(p.offset(0, 1, 0))?.name === log;
+}
+
+// 低枝常遮住整棵云杉。先走到一条仅有树叶的短直通道口，最后几步由原区域工具推进。
+function approachTree(bot, trees) {
+  if (!bot.pathfinder?.getPathFromTo) return null;
+  const options = [];
+  for (const tree of trees) {
+    const root = vector(tree.root);
+    for (const [x, z] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (let i = 1; i <= 4; i++) {
+        const p = root.offset(x * i, 0, z * i);
+        if (dryStand(bot, p)) {
+          options.push({ tree, stand: p });
+          break;
+        }
+        const ground = bot.blockAt(p.offset(0, -1, 0));
+        if (!ground || !SOIL.test(ground.name) || ![p, p.offset(0, 1, 0)].every(q => {
+          const n = bot.blockAt(q)?.name;
+          return soft.test(n) || /_leaves$/.test(n);
+        })) break;
+      }
+    }
+  }
+  return reachable(bot, options, true);
+}
+
+// 沼泽的整片高树冠有时没有安全下坡。只允许从自己所在的树冠走到
+// 已确认直干的正上方，脚下连续的树叶、原木和原土壤之间不能有空洞。
+function approachCrown(bot, trees) {
+  const pos = bot.entity?.position?.floored();
+  if (!pos || !/_(leaves|log)$/.test(bot.blockAt(pos.offset(0, -1, 0))?.name)) return null;
+  const options = [];
+  for (const tree of trees) {
+    const root = vector(tree.root);
+    if (!tree.hasLeaves || pos.y < root.y + 2) continue;
+    let stand = root.offset(0, tree.height, 0);
+    const leaves = [];
+    for (let n = 0; n < 4; n++) {
+      const block = bot.blockAt(stand);
+      if (!block?.name.endsWith('_leaves') || block.getProperties?.().waterlogged) break;
+      leaves.unshift({ name: block.name, position: plainPosition(stand) });
+      stand = stand.offset(0, 1, 0);
+    }
+    if (stand.y - root.y > 15 || !dryStand(bot, stand)) continue;
+    options.push({ tree, stand, crown: { leaves } });
+  }
+  return reachable(bot, options, true);
+}
 
 function inspectTree(ctx, a) {
   const { bot } = ctx, radius = a.radius ?? 16, maximum = a.max_height ?? 32;
@@ -89,7 +143,10 @@ function inspectTree(ctx, a) {
   }
   trees.sort((a, b) => a.distance - b.distance);
   ensure(trees.length, 'TREE_NOT_FOUND', '本次已加载范围未找到符合单列直树干条件的树；可明确指定树根。');
-  return state('completed', { ...trees[0], scanned: cache.size, candidatesTruncated: candidates.length >= 32,
+  const approach = approachTree(bot, trees) ?? approachCrown(bot, trees);
+  return state('completed', { ...(approach?.tree ?? trees[0]), ...(approach && { approach: plainPosition(approach.stand) }),
+    ...(approach?.crown && { crown: approach.crown }),
+    scanned: cache.size, candidatesTruncated: candidates.length >= 32,
     rejected: rejected.slice(0, 8), source: 'runtime_registry_loaded_column' });
 }
 
@@ -103,3 +160,4 @@ module.exports = function registerTree(registry) {
       height: describe(number(1, 32, true), '固定树干复查模式：配合root_position及block_name重新读取该列，不能与max_height混用。') }, []),
     execute: inspectTree });
 };
+module.exports.isTrunkBase = isTrunkBase;

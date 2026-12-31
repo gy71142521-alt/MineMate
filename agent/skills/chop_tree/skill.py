@@ -102,6 +102,22 @@ class _ChopTree:
 
     async def approach(self, tree: dict, origin: dict) -> None:
         root = tree["root"]
+        stand = tree.get("approach")
+        if stand and not self.runtime.continuation():
+            if not all(math.floor(origin[k]) == stand[k] for k in "xyz"):
+                self.progress("approaching_tree")
+                options = {"canopy_descent": True} if tree.get("crown") or origin["y"] > stand["y"] else {}
+                await self.call("goto_position", {**stand, **options, "arrival_range": 0, "wait_seconds": 8})
+                self.data["route_steps"] += 1
+                own, _ = player(await self.world())
+                if not all(math.floor(own[k]) == stand[k] for k in "xyz"):
+                    self.fail("TREE_APPROACH_UNCONFIRMED")
+            # 树叶可能遮住树根。再次检查整棵树，后续逐步清叶并逐块核对视线。
+            check = await self.call("inspect_tree", {"root_position": root, "block_name": tree["blockName"],
+                                                     "max_height": self.p.max_height})
+            if check.get("trunk") != tree["trunk"] or check.get("ground") != tree["ground"]:
+                self.fail("TREE_CHANGED")
+            return
         if distance(origin, root) <= 4 and abs(origin["y"] - root["y"]) <= 1:
             return
         self.progress("approaching_tree")
@@ -134,6 +150,32 @@ class _ChopTree:
                 return
         if candidates or abs(origin["y"] - root["y"]) > 1:
             self.fail("TREE_NO_SAFE_APPROACH")
+
+    async def descend_trunk(self, tree: dict) -> None:
+        leaves = tree["crown"]["leaves"]
+        if len(leaves) > self.data["clear_budget"]:
+            self.fail("TREE_CLEAR_LIMIT")
+        column = [*leaves, *reversed(tree["trunk"])]
+        if self.data["route_steps"] + len(column) > self.p.max_route_steps:
+            self.fail("TREE_ROUTE_LIMIT")
+        self.progress("descending_trunk")
+        for block, support in zip(column, [*column[1:], tree["ground"]]):
+            point = block["position"]
+            own, _ = player(await self.world())
+            if any(math.floor(own[k]) != point[k] + (k == "y") for k in "xyz"):
+                self.fail("TREE_APPROACH_UNCONFIRMED")
+            for cell in (block, support):
+                observed = await self.call("inspect_block", {"position": cell["position"]})
+                if observed.get("name") != cell["name"]:
+                    self.fail("TREE_CHANGED")
+            result = await self.call("terrain_step", {
+                "direction": "down", "target_block": block["name"], "max_target_blocks": 1,
+                "max_clear_blocks": 0, "max_place_blocks": 0, **self.tool()})
+            if result.get("dugBlocks") != [block] or result.get("placedBlocks") != []:
+                self.fail("TREE_DIG_UNCONFIRMED", uncertain=True)
+            self.record({**result, "steps": 1})
+            if not at(player(await self.world())[0], point):
+                self.fail("TREE_DESCENT_UNCONFIRMED")
 
     async def enter(self, target: dict) -> None:
         self.progress("entering_root")
@@ -171,6 +213,7 @@ class _ChopTree:
 
     async def collect(self, required: int, *, allow_move: bool) -> None:
         self.progress("picking_up_logs")
+        waiting = None
         for attempt in range(16):
             world = await self.world()
             if self.data["current_count"] >= required:
@@ -190,7 +233,24 @@ class _ChopTree:
                 await asyncio.sleep(0.2)
                 continue
             target = drops[0]
-            if allow_move and self.data["clear_budget"] > 0:
+            raised = target["position"]["y"] - own["y"] > 1.5
+            if raised:
+                # 正在下落的原木常自行入包。落稳后再核对实体和承托叶，逐层清理。
+                point = {k: math.floor(target["position"][k]) for k in "xyz"}
+                if waiting != (target["id"], point):
+                    waiting = (target["id"], point)
+                    await asyncio.sleep(0.45)
+                    continue
+                if allow_move and self.data["clear_budget"] > 0:
+                    result = await self.call("clear_path", {"position": point, "log_entity_id": target["id"],
+                                                             "max_blocks": 1, "max_distance": 8})
+                    if result.get("cleared") == 1:
+                        self.data["cleared_blocks"] += 1
+                        self.data["clear_budget"] -= 1
+                        waiting = None
+                        await asyncio.sleep(0.25)
+                        continue
+            elif allow_move and self.data["clear_budget"] > 0 and distance(own, target["position"]) > 1.5:
                 result = await self.call("clear_path", {"position": {a: math.floor(target["position"][a]) for a in ("x", "y", "z")},
                     "max_blocks": min(2, self.data["clear_budget"]), "max_distance": 8})
                 cleared = result.get("cleared", 0)
@@ -267,7 +327,19 @@ class _ChopTree:
                 args["root_position"] = self.p.root_position.model_dump()
             if self.p.block_name:
                 args["block_name"] = await self.resolve(self.p.block_name, "block")
-            tree = await self.call("inspect_tree", args)
+            from ..scouting import MAX_WAYPOINTS, scout
+            origin, _ = player(world)
+            for leg in range(MAX_WAYPOINTS + 1):
+                try:
+                    tree = await self.call("inspect_tree", args)
+                    break
+                except ExecutionError as error:
+                    if (error.uncertain or error.code != "TREE_NOT_FOUND" or self.p.root_position
+                            or not self.p.explore or leg == MAX_WAYPOINTS or self.data["route_steps"] >= self.p.max_route_steps):
+                        raise
+                    await scout(self, origin, trees=True, block=args.get("block_name"))
+                    self.data["route_steps"] += 1
+                    world = await self.world()
             if tree.get("complete") is not True or tree.get("shape") != "single_column" or not tree.get("trunk"):
                 self.fail("INVALID_TREE_RESULT")
             self.data.update(tree=tree, item_name=tree["itemName"], initial_count=inventory_counts(world).get(tree["itemName"], 0))
@@ -277,6 +349,8 @@ class _ChopTree:
         if self.p.tool_name:
             self.data["tool_name"] = await self.resolve(self.p.tool_name, "item")
         await self.approach(tree, player(world)[0])
+        if tree.get("crown") and not continuation:
+            await self.descend_trunk(tree)
         await self.enter(tree["root"])
         for _ in range(tree["height"] + self.p.max_climbs):
             remaining = [b for b in tree["trunk"] if not any(b["position"] == e["position"] for e in self.data["mined"])]

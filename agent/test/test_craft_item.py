@@ -27,6 +27,7 @@ class CraftingNode(MockNode):
         self.inventory = {"oak_planks": 8}
         self.item, self.ingredient, self.required, self.batch = "crafting_table", "oak_planks", 4, 1
         self.requires_table = False
+        self.form = None
         self.tables = [{"name": "crafting_table", "position": {"x": 10, "y": 64, "z": 0}}]
         self.ambiguous = self.unknown = self.no_recipe = self.bad_recipe = False
         self.no_stands = self.bad_navigation = self.invisible = self.changed = False
@@ -55,6 +56,8 @@ class CraftingNode(MockNode):
         data = result["data"]
         if name == "resolve_resource":
             data.update(ambiguous=self.ambiguous, candidates=[] if self.unknown else [{"kind": "item", "name": self.item}])
+            if self.form:
+                data["candidates"][0]["placementForm"] = self.form
         elif name == "inspect_recipe":
             self.recipe_queries += 1
             operations = (args["count"] + self.batch - 1) // self.batch
@@ -141,6 +144,20 @@ class CraftTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(args=args), self.assertRaises(LLMError):
                 await self.manager.submit(self.request(args))
         self.assertEqual(self.node.calls, [])
+
+    async def test_wrong_stair_or_slab_stops_before_fetching_materials(self):
+        for i, (item, form, goal) in enumerate([("spruce_stairs", "楼梯", "帮我做6个木台阶"),
+                                                 ("spruce_slab", "台阶", "给我做4个云杉楼梯")]):
+            self.node.item, self.node.form = item, form
+            result = await self.finish(goal=goal, request_id=f"shape_{i}")
+            self.assertEqual(result["error"]["code"], "CRAFT_SHAPE_MISMATCH")
+        self.assertEqual(self.names(), ["resolve_resource", "resolve_resource"])
+        for i, goal in enumerate(["做云杉木台阶", "台阶和楼梯都做", ""]):
+            previous = len(self.names())
+            self.node.inventory["oak_planks"] = 8
+            result = await self.finish(goal=goal, request_id=f"form_{i}")
+            self.assertTrue(result["success"], result)
+            self.assertIn("inspect_recipe", self.names()[previous:])
 
     async def test_inventory_recipe_never_searches_or_moves(self):
         result = await self.finish()

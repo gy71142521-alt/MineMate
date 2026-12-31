@@ -5,6 +5,12 @@ description: 先识别已加载矿脉区域，清障准确进入盒内坐标，�
 
 # mine_vein
 
+雪地探采会保留入口脚边的单层积雪。覆盖待挖岩土的薄雪需占清障预算，明确指定工具时不选择需要额外空手清雪的路线。
+
+自主探采示例为 `{"strategy":"prospect","resource":"raw_iron","count":2}`。先备好合适的镐。不得同时指定种子、入口或整脉开采。通过已加载方块数据寻找短阶梯，能读取被遮挡的矿物，不能称作肉眼发现。最多更换 16 个探索路点，不保证能在所有地形找到矿脉。完成时要求每块目标复查为空、入包数量足够、仍在同一维度且已走回最后的入口。未发生开采且库存已足时原地结束。
+
+探采授权清障时可清理挡住下行入口的干燥天然叶。若被低树冠困住，可一次清理最多三片挡住出口的干燥天然叶后重新勘察。每片均消耗清障预算，回程不会清障。
+
 API/Python名称仍为 `mine_vein`。LLM只选择Skill与参数，内部确定性执行，不逐块调用LLM。
 `metadata.py`定义参数，`region.py`实现默认区域流程，`skill.py`保留旧六邻接流程及统一入口，`SOP.md`记录顺序。
 
@@ -13,11 +19,11 @@ API/Python名称仍为 `mine_vein`。LLM只选择Skill与参数，内部确定�
 | resource | 必填，目标背包物品，运行时解析名称和真实掉落来源 |
 | mode | 默认quantity；whole_vein表示清空本次完整识别的同类矿石区域并拾取 |
 | count | quantity必填，1～256，背包总数，包含已有库存；whole_vein省略 |
-| strategy | 默认region；adjacent保留旧六邻接方式，仅支持quantity |
+| strategy | 默认 region。adjacent 保留旧六邻接方式。自主定量找浅矿和圆石用 prospect，后两种只支持 quantity |
 | seed_position | 可选{x,y,z}整数种子；region允许遮挡或埋藏，adjacent保留旧暴露/可见要求 |
 | entry_position | region可选，盒内准确脚部坐标；默认Bot脚部方块坐标逐轴夹到包围盒内，得到最近一格；先进入后开挖 |
 | block_name / tool_name | 可选，限定来源或指定背包工具；Node负责可采集性及装备 |
-| search_radius / vein_radius | 默认16/8；初始搜索最多16格，区域识别各轴最多8格 |
+| search_radius / vein_radius | 区域和邻接默认 16/8，初始搜索最多 16 格，区域识别各轴最多 8 格。prospect 省略搜索半径时按石头 16 格、矿石 40 格逐次勘察，指定后按指定半径 |
 | max_volume | 默认64、最多128格；识别触及边界返回失败，不能视作完整矿脉 |
 | max_blocks | 默认16、最多32块目标矿石；不含岩石清障 |
 | allow_clearing / max_clear_blocks | 默认true/64；每次Skill清障总预算0～64，含区域填充、进出通道和拾取路线 |
