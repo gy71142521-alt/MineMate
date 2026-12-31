@@ -1046,6 +1046,12 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         result = await runtime.run(MessageRequest(player="Steve", message="执行"))
         self.assertIn("先停", result["reply"])
         self.assertEqual(client.execute.await_count, 5)
+        self.assertIn("路没走通", result["reply"])
+        self.assertIn("入口吗？", result["reply"])
+        self.assertNotIn("no path", result["reply"])
+        self.assertEqual(llm.tool_completion.await_count, 5)
+        self.assertTrue(any("已有多次失败" in (m.get("content") or "")
+                            for m in llm.tool_completion.await_args_list[3].args[0] if m["role"] == "user"))
 
     async def test_text_only_falls_back_to_reply(self):
         runtime, llm, _ = self.runtime(task_max_text_only=1)

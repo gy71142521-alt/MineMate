@@ -41,6 +41,7 @@ from .progress import RuntimeProgress
 from .lifecycle import Lifecycle, StopReason, resume_policy, stopped, unknown_effects
 from .craft_confirmation import confirm_checkpoint_craft, confirm_returned_craft, craft_fingerprint
 from .skill_confirmation import confirm_craft_supply
+from .survival_feedback import Obstacle, inspection_request, obstacle_for, vague_stop
 from .smelt_confirmation import confirm_smelt_load, settled_smelt_load
 from .withdrawal_progress import (ProgressError, has_withdrawal_progress, progress_value,
                                   check_inventory as check_withdrawal_inventory,
@@ -154,6 +155,8 @@ class RuntimeState:
     tool_failures: dict[str, int] = field(default_factory=dict)
     tool_failure_nudged: set[str] = field(default_factory=set)
     tool_failure_nudge_pending: list[str] = field(default_factory=list)
+    obstacle: Obstacle | None = None
+    obstacle_hint_pending: bool = False
     last_text: str | None = None
     executing: bool = False
     pending: bool = False
@@ -168,6 +171,11 @@ class RuntimeState:
     resume_step_checks: list[dict] = field(default_factory=list)
     operation_ledger: list[dict] = field(default_factory=list)
     dispatch_call_id: str | None = None
+
+    @property
+    def needs_inspection(self) -> bool:
+        return bool(self.effects_unsettled or self.executing or self.pending or self.skill_execution_id
+                    or self.uncertain or self.blocked_skills or unresolved(self.operation_ledger))
 
 
 class AgentRuntime:
@@ -763,6 +771,7 @@ class AgentRuntime:
             "本次仅允许单独调用 finish_task，不能再启动 Tool、Skill 或修改计划。"
             "根据真实回执汇报；未完成、失败、pending 或 uncertain 不得声称完成。"
             "若确已完成可请求 completed，系统仍会核验；否则如实报告 partial 或 blocked。"
+            "受阻说清已核实的进度和原因，需要帮助时问玩家一个具体问题。"
             "本次没有纠错重试机会。"
         )})
         self._ensure_tool_protocol(messages)
@@ -798,8 +807,24 @@ class AgentRuntime:
 
     @staticmethod
     def _append_hints(state: RuntimeState, messages: list[dict]) -> None:
+        # Wait for the full tool batch. Unknown effects take precedence over retry advice.
+        nudge = bool(state.navigation_nudge_pending or state.tool_failure_nudge_pending or state.error_nudge_pending)
+        if state.obstacle and (state.obstacle_hint_pending or nudge):
+            messages.append({"role": "user", "content": state.obstacle.hint(
+                inspect=state.needs_inspection, stalled=nudge or state.evidence.idle >= 6)})
+            state.obstacle_hint_pending = state.navigation_nudge_pending = state.error_nudge_pending = False
+            state.tool_failure_nudge_pending.clear()
+            return
+        if state.needs_inspection:
+            if nudge or state.obstacle_hint_pending:
+                messages.append({"role": "user", "content": (
+                    "[编排器提示] 仍有动作未核实。只查原任务或只读核对现场，不能重复操作。"
+                    "无法确认就 finish_task 说明具体疑点并请玩家协助核对。")})
+                state.obstacle_hint_pending = state.navigation_nudge_pending = state.error_nudge_pending = False
+                state.tool_failure_nudge_pending.clear()
+            return
         if state.evidence.idle >= 6:
-            messages.append({"role": "user", "content": "[编排器提示] 连续多次查询或失败没有取得进展。请更换来源、修改计划或如实结束。"})
+            messages.append({"role": "user", "content": "[编排器提示] 连续多次查询或失败没有取得进展。没有新依据就 finish_task，说清卡点并请玩家提供一条具体线索。"})
         if state.tool_failure_nudge_pending:
             names = "、".join(state.tool_failure_nudge_pending)
             state.tool_failure_nudge_pending.clear()
@@ -1019,6 +1044,8 @@ class AgentRuntime:
             return result
         state.executing = True
         state.request_id = request_id
+        if name in state.mutating_tools:
+            state.obstacle = None
         self._progress.phase(request.player, state, "executing", kind="tool", name=name)
         try:
             options = {"context": state.node_context} if state.node_context else {}
@@ -1426,6 +1453,7 @@ class AgentRuntime:
                 self._progress.phase(request.player, state, "executing", kind="skill", name=skill_name)
                 state.request_id = None
                 state.executing = True
+                state.obstacle = None
                 submitted = await self.skill_manager.submit(skill_request, **options)
                 execution_id = submitted["execution_id"]
                 state.skill_execution_id = execution_id
@@ -1648,7 +1676,12 @@ class AgentRuntime:
                                or state.pending or state.pending_request or state.skill_execution_id or state.executing
                                or any(e.get("operation_id") != current_operation_id
                                       for e in unresolved(state.operation_ledger)))
-        await self._observe(state, result, "execute_skill", fingerprint)
+        detour = False
+        if skill_name == "gather_resource" and (result.get("error") or {}).get("code") == "CALL_LIMIT":
+            entry = next((e for e in state.operation_ledger if e.get("operation_id") == current_operation_id
+                          and work_recovery.active(e)), None)
+            detour = work_recovery.can_detour(entry, state.access.blocked)
+        await self._observe(state, result, "execute_skill", fingerprint, detour=detour)
         if not earlier_unknown and skill_name == "craft_item" and unknown_effects(result):
             try:
                 current = await self.client.request("GET", "/api/world")
@@ -1716,7 +1749,7 @@ class AgentRuntime:
             note = "已取出的材料留在背包里。" if details.get("supplied_items") else ""
             if details.get("input_submitted_count", 0):
                 note = "已有部分原料投入熔炉，没有撤回。"
-            return f"这次检查后还缺：{shortage}。{note}我先停下来，等你补充材料或告诉我下一步怎么做。"
+            return f"这次检查后还缺 {shortage}。{note}我先停下来等你，能帮我补一下吗？"
         return None
 
     async def _work_observation(self, progress, player: str, generation, context) -> dict | None:
@@ -2030,7 +2063,7 @@ class AgentRuntime:
         return None
 
     async def _observe(self, state: RuntimeState, result: dict,
-                       name: str, fingerprint: str) -> None:
+                       name: str, fingerprint: str, *, detour: bool = False) -> None:
         self._progress.observe(state.player, state, name, result)
         self._progress.phase(state.player, state, "thinking")
         has_unknown = unknown_effects(result)
@@ -2043,6 +2076,21 @@ class AgentRuntime:
             state.pending = True
         else:
             state.pending = state.pending_request is not None
+        # Keep the underlying cause across read-only checks and guard rejections.
+        # A new action, a verified recovery or a new instruction supersedes it.
+        if has_unknown or state.pending:
+            state.obstacle = None
+            state.obstacle_hint_pending = has_unknown
+        elif failed:
+            negative_search = (data.get("skill") == "explore_and_find" and state.evidence.goal.kind == "query"
+                               and not state.evidence.last_failure)
+            obstacle = None if negative_search else obstacle_for(name, result, detour=detour)
+            if obstacle or data.get("skill"):
+                state.obstacle = obstacle
+                state.obstacle_hint_pending = obstacle is not None
+        elif name in state.mutating_tools or name in {"execute_skill", "get_movement_task", "goto_position"}:
+            state.obstacle = None
+            state.obstacle_hint_pending = False
         if failed:
             state.consecutive_errors += 1
             error = result.get("error") if isinstance(result.get("error"), dict) else {}
@@ -2151,9 +2199,7 @@ class AgentRuntime:
         # received while the verification request was in flight.
         if await self._inject_steering(request, state, messages, memory_turn, seal=True):
             return None
-        if finish.status == "completed" and (state.effects_unsettled or state.executing or state.pending
-                                             or state.skill_execution_id or state.uncertain or state.blocked_skills
-                                             or unresolved(state.operation_ledger)):
+        if finish.status == "completed" and state.needs_inspection:
             finish = FinishArgs(status="partial", summary="部分操作结果尚未确认，请先核对现场。", reason="unknown_result")
         reason = finish.reason or ("completed" if finish.status == "completed" else
                                    "waiting_player" if finish.status == "blocked" else "partial")
@@ -2164,6 +2210,17 @@ class AgentRuntime:
             finish = FinishArgs(status="partial", summary="已停止当前任务。", reason="cancelled")
         elif finish.status == "completed" and reason != "completed":
             finish = FinishArgs(status="partial", summary=finish.summary, reason=reason)
+        if (finish.status != "completed" and not state.stop_guard and not state.bot_unavailable
+                and reason in {"partial", "waiting_player", "budget", "tool_failure",
+                               "verification_failed", "unknown_result"}):
+            inspect = state.needs_inspection or reason == "unknown_result"
+            if state.obstacle:
+                summary = state.obstacle.assist(finish.summary, inspect=inspect)
+                if not inspect and not finish.reason:
+                    reason = "waiting_player"
+                finish = finish.model_copy(update={"summary": summary})
+            elif inspect and vague_stop(finish.summary):
+                finish = finish.model_copy(update={"summary": inspection_request(state.blocked_skills)})
         self._stop_lifecycle(state, reason)
         if state.pending:
             await self._cancel(state, request.player)
@@ -2290,13 +2347,27 @@ class AgentRuntime:
                        "budget" if reason in {"step_limit", "tool_limit", "replan_limit", "call_limit"} else
                        "model_error" if reason in {"invalid_limit", "text_only", "final_invalid", "final_error"} else
                        "tool_failure")
+        if stop_reason == "tool_failure" and state.obstacle and not state.needs_inspection and not state.bot_unavailable:
+            stop_reason = "waiting_player"
         self._stop_lifecycle(state, stop_reason)
         await self._cancel(state, request.player)
-        state.task_status = ("waiting_player" if reason == "awaiting_materials" else
+        state.task_status = ("waiting_player" if state.lifecycle.state == "waiting_player" else
                              "paused" if reason == "timeout" and state.task_status == "paused" else "failed")
         await self._checkpoint(state, memory_turn)
         if summary:
             reply = summary
+        elif state.bot_unavailable:
+            reply = "还没连上游戏，任务还没确认完成，我先停一下。能帮我确认一下游戏连接吗？"
+        elif state.obstacle and not state.stop_guard:
+            reply = state.obstacle.reply(inspect=state.lifecycle.state == "needs_inspection")
+        elif state.lifecycle.state == "needs_inspection":
+            reply = inspection_request(state.blocked_skills)
+        elif reason in {"no_progress", "navigation_limit", "tool_failure_limit", "error_limit"} and not state.stop_guard:
+            reply = "连续几次都没确认到新进展，我先停一下。你能给我一条新的线索吗？"
+        elif reason == "timeout":
+            reply = "这轮时间用完了，还没确认完成，我先停一下。"
+        elif stop_reason == "budget":
+            reply = "这轮能做的步骤用完了，还没确认完成，我先停一下。"
         elif state.evidence.needs_action(state.goal_text) or state.evidence.goal.verify_inventory:
             reply = "还没确认完成，我先停一下。"
         elif state.last_text and not state.plan and state.tool_calls == 0 and state.consecutive_errors == 0:
@@ -2309,15 +2380,14 @@ class AgentRuntime:
             reply = "我先停一下，还没弄完。"
         reply = redact(humanize_reply(reply), self.settings.llm_api_key) or "这次先到这儿。"
         await self._record_assistant(memory_turn, reply, [])
-        memory_reason = "blocked" if reason == "awaiting_materials" else "timeout" if reason == "timeout" else "limit"
+        memory_reason = "blocked" if state.task_status == "waiting_player" else "timeout" if reason == "timeout" else "limit"
         await self._end_memory(memory_turn, memory_reason)
         logger.warning("[Runtime] 兜底结束 reason=%s steps=%d tools=%d errors=%d",
                        reason, state.llm_steps, state.tool_calls, state.consecutive_errors)
         return {"intent": "conversation", "arguments": {}, "reply": reply}
 
     def _stop_lifecycle(self, state: RuntimeState, reason: StopReason) -> None:
-        state.effects_unsettled |= bool(state.executing or state.pending or state.skill_execution_id
-                                        or state.uncertain or state.blocked_skills or unresolved(state.operation_ledger))
+        state.effects_unsettled = state.needs_inspection
         effective_reason = state.stop_guard if state.stop_guard and reason != "cancelled" else reason
         state.lifecycle = stopped(
             effective_reason, game_goal=(state.evidence.needs_action(state.goal_text)
@@ -2399,6 +2469,8 @@ class AgentRuntime:
             messages.append({"role": "user", "content": f"[玩家插话] {message}"})
             await self._record_user(memory_turn, message, identity)
         state.steered = True
+        state.obstacle = None
+        state.obstacle_hint_pending = False
         state.text_only = 0
         state.last_text = None
         logger.info("[Runtime] 插入玩家插话 player=%s count=%d", request.player, len(pending))

@@ -64,6 +64,10 @@ class WorkRuntimeTests(unittest.IsolatedAsyncioTestCase):
         ] + [response("finish_task", {"status": "completed", "summary": "种子凑齐了。"}, "done")]
         result = await self.runtime.run(MessageRequest(player="Steve", message="打草凑齐2个小麦种子，可以换地方找"))
         self.assertEqual(self.skills.submit.await_count, 2)
+        hints = [m["content"] for m in self.llm.tool_completion.await_args_list[1].args[0]
+                 if m["role"] == "user" and m["content"].startswith("[受阻提示]")]
+        self.assertEqual(len(hints), 1)
+        self.assertIn("原参数续做一次", hints[0])
         self.assertEqual(result["reply"], "种子凑齐了。")
         self.assertIsNone(await self.memory.latest_task_checkpoint("Steve"))
         db = sqlite3.connect(self.path)

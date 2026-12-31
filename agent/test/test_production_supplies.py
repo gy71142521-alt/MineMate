@@ -370,6 +370,7 @@ class ProductionTests(unittest.IsolatedAsyncioTestCase):
         result = await runtime.run(MessageRequest(player="Steve", message="制作一个铁护腿"))
         self.assertIn("iron_ingot × 2", result["reply"])
         self.assertIn("等你", result["reply"])
+        self.assertIn("补一下吗？", result["reply"])
         self.assertEqual(llm.tool_completion.await_count, 1)
         client.execute.assert_not_awaited()
         self.assertFalse(node.leased)
